@@ -1,0 +1,6 @@
+{
+  "name": "Map with User Location",
+  "description": "A minimal template showing an interactive map with the user's current location.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": []
+}

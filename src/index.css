@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+.leaflet-control-attribution {
+  display: none !important;
+}
+
+@keyframes tool-float-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(10px, -16px, 0) rotate(12deg);
+  }
+}
+
+@keyframes tool-float-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-12px, 14px, 0) rotate(-14deg);
+  }
+}
+
+@keyframes tool-float-c {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  33% {
+    transform: translate3d(8px, 10px, 0) rotate(8deg);
+  }
+  66% {
+    transform: translate3d(-9px, -12px, 0) rotate(-9deg);
+  }
+}
+
+.animate-tool-float-a {
+  animation: tool-float-a 9s ease-in-out infinite;
+}
+
+.animate-tool-float-b {
+  animation: tool-float-b 11s ease-in-out infinite;
+}
+
+.animate-tool-float-c {
+  animation: tool-float-c 13s ease-in-out infinite;
+}
+

@@ -1,0 +1,90 @@
+{
+  "entities": {
+    "gigs": {
+      "title": "string",
+      "workTrade": "string",
+      "description": "string",
+      "experienceNeeded": "string",
+      "locationName": "string",
+      "lat": "number",
+      "lon": "number",
+      "budget": "string",
+      "currency": "string",
+      "status": "string",
+      "userId": "string",
+      "ownerName": "string",
+      "ownerPhoto": "string",
+      "applicant": "object",
+      "acceptedApplicant": "object",
+      "cancellation": "object",
+      "createdAt": "timestamp"
+    },
+    "users": {
+      "uid": "string",
+      "email": "string",
+      "displayName": "string",
+      "photoURL": "string",
+      "faceSelfie": "string",
+      "selfieCapturedAt": "number",
+      "isSeekingWork": "boolean",
+      "seekerTrade": "string",
+      "seekerRate": "string",
+      "seekerBio": "string",
+      "seekerLocationName": "string",
+      "seekerLat": "number",
+      "seekerLon": "number",
+      "seekerUpdatedAt": "number",
+      "hireRequest": "object",
+      "registeredAt": "number",
+      "lastSeenAt": "number",
+      "hasCompletedGuide": "boolean"
+    },
+    "marketplaceItems": {
+      "title": "string",
+      "price": "string",
+      "currency": "string",
+      "category": "string",
+      "location": "string",
+      "image": "string",
+      "description": "string",
+      "seller": "string",
+      "sellerPhoto": "string",
+      "userId": "string",
+      "createdAt": "timestamp"
+    },
+    "tenantReferrals": {
+      "tenantId": "string",
+      "name": "string",
+      "email": "string",
+      "phone": "string",
+      "date": "string",
+      "status": "string",
+      "photoURL": "string",
+      "isFrozen": "boolean",
+      "networkTier": "string",
+      "commissionEarned": "string",
+      "location": "string",
+      "createdAt": "timestamp"
+    }
+  },
+  "firestore": {
+    "paths": {
+      "/gigs/{gigId}": {
+        "entity": "gigs",
+        "allow": "read, write"
+      },
+      "/users/{userId}": {
+        "entity": "users",
+        "allow": "read, write"
+      },
+      "/marketplaceItems/{itemId}": {
+        "entity": "marketplaceItems",
+        "allow": "read, write"
+      },
+      "/tenantReferrals/{referralId}": {
+        "entity": "tenantReferrals",
+        "allow": "read, write"
+      }
+    }
+  }
+}
