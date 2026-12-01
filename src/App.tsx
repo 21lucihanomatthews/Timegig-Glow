@@ -81,6 +81,19 @@ interface MarketplaceItem {
   createdAtMs?: number;
 }
 
+interface SeekerExperience {
+  role: string;
+  duration: string;
+  details: string;
+}
+
+interface SeekerReference {
+  name: string;
+  relationship: string;
+  contact: string;
+  note: string;
+}
+
 interface SeekerProfile {
   uid: string;
   displayName: string;
@@ -94,7 +107,34 @@ interface SeekerProfile {
   seekerLat: number;
   seekerLon: number;
   seekerUpdatedAt?: number;
+  seekerExperiences?: SeekerExperience[];
+  seekerReferences?: SeekerReference[];
 }
+
+const normalizeSeekerExperiences = (raw: unknown): SeekerExperience[] => {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      role: typeof item.role === 'string' ? item.role.trim().slice(0, 100) : '',
+      duration: typeof item.duration === 'string' ? item.duration.trim().slice(0, 60) : '',
+      details: typeof item.details === 'string' ? item.details.trim().slice(0, 300) : '',
+    }))
+    .filter((item) => item.role.length > 0 && item.details.length > 0);
+};
+
+const normalizeSeekerReferences = (raw: unknown): SeekerReference[] => {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      name: typeof item.name === 'string' ? item.name.trim().slice(0, 80) : '',
+      relationship: typeof item.relationship === 'string' ? item.relationship.trim().slice(0, 80) : '',
+      contact: typeof item.contact === 'string' ? item.contact.trim().slice(0, 100) : '',
+      note: typeof item.note === 'string' ? item.note.trim().slice(0, 300) : '',
+    }))
+    .filter((item) => item.name.length > 0 && item.contact.length > 0 && item.note.length > 0);
+};
 
 const MARKETPLACE_ITEM_CATEGORIES = [
   'Electronics',
@@ -631,6 +671,13 @@ export default function App() {
   const [seekerRate, setSeekerRate] = useState<string>('');
   const [seekerBio, setSeekerBio] = useState<string>('');
   const [seekerLocationName, setSeekerLocationName] = useState<string>('');
+  const [seekerExperiences, setSeekerExperiences] = useState<SeekerExperience[]>([
+    { role: '', duration: '', details: '' },
+  ]);
+  const [seekerReferences, setSeekerReferences] = useState<SeekerReference[]>([
+    { name: '', relationship: '', contact: '', note: '' },
+  ]);
+  const [seekerFormError, setSeekerFormError] = useState<string | null>(null);
   const [isUpdatingSeekerStatus, setIsUpdatingSeekerStatus] = useState<boolean>(false);
   const [showSeekerEditor, setShowSeekerEditor] = useState<boolean>(false);
   const showSeekerEditorRef = useRef<boolean>(false);
@@ -1073,6 +1120,8 @@ export default function App() {
               seekerLat: data.seekerLat,
               seekerLon: data.seekerLon,
               seekerUpdatedAt: typeof data.seekerUpdatedAt === 'number' ? data.seekerUpdatedAt : undefined,
+              seekerExperiences: normalizeSeekerExperiences(data.seekerExperiences),
+              seekerReferences: normalizeSeekerReferences(data.seekerReferences),
             });
           }
 
@@ -1162,6 +1211,14 @@ export default function App() {
               if (typeof data.seekerRate === 'string') setSeekerRate(data.seekerRate);
               if (typeof data.seekerBio === 'string') setSeekerBio(data.seekerBio);
               if (typeof data.seekerLocationName === 'string') setSeekerLocationName(data.seekerLocationName);
+              const loadedExperiences = normalizeSeekerExperiences(data.seekerExperiences);
+              setSeekerExperiences(
+                loadedExperiences.length > 0 ? loadedExperiences : [{ role: '', duration: '', details: '' }]
+              );
+              const loadedReferences = normalizeSeekerReferences(data.seekerReferences);
+              setSeekerReferences(
+                loadedReferences.length > 0 ? loadedReferences : [{ name: '', relationship: '', contact: '', note: '' }]
+              );
             }
 
             if (
@@ -1613,6 +1670,9 @@ export default function App() {
         pendingWelcomeUserRef.current = null;
         setWelcomeBackBanner(null);
         setIsSeekingWork(false);
+        setSeekerExperiences([{ role: '', duration: '', details: '' }]);
+        setSeekerReferences([{ name: '', relationship: '', contact: '', note: '' }]);
+        setSeekerFormError(null);
         setTenantVerificationStatus('none');
         setReferralApprovalStatus('pending');
         setMyReferredViaMainTenant(false);
@@ -1632,6 +1692,25 @@ export default function App() {
     });
     return () => unsubscribe();
   }, []);
+
+  // Ensure unactivated referral users must choose Tenant Sub or User Sub before using the app
+  useEffect(() => {
+    if (!currentUser || showSplashScreen || showSelfieModal) return;
+    const isAdminUser = currentUser.email?.toLowerCase() === MAIN_ADMIN_EMAIL;
+    if (isAdminUser) return;
+
+    const hasChosenPlan =
+      selectedSubscriptionPlan !== 'none' ||
+      tenantVerificationStatus !== 'none' ||
+      userSubVerificationStatus !== 'none' ||
+      referralApprovalStatus === 'approved';
+
+    if (!hasChosenPlan && userFaceSelfie && !showPlanSelectionModal) {
+      setPlanChoiceDraft(null);
+      setPlanChoiceStep('choose');
+      setShowPlanSelectionModal(true);
+    }
+  }, [currentUser, userFaceSelfie, selectedSubscriptionPlan, tenantVerificationStatus, userSubVerificationStatus, referralApprovalStatus, showSplashScreen, showSelfieModal, showPlanSelectionModal]);
 
   // Show regular user location marker ONLY when user is NOT a seeker;
   // when user becomes a seeker, remove it so ONLY the Seeker marker is shown at user location.
@@ -2491,6 +2570,8 @@ export default function App() {
         seekerLocationName: seekerLocationName || 'Current Location',
         seekerLat: myLat,
         seekerLon: myLon,
+        seekerExperiences: normalizeSeekerExperiences(seekerExperiences),
+        seekerReferences: normalizeSeekerReferences(seekerReferences),
       };
       if (existingIdx >= 0) {
         effectiveSeekers[existingIdx] = mySeekerEntry;
@@ -2542,7 +2623,7 @@ export default function App() {
 
         seekerMarkersRef.current[seeker.uid] = marker;
       });
-  }, [seekers, currentUser, isSeekingWork, userFaceSelfie, seekerTrade, seekerRate, seekerBio, seekerLocationName, seekerCustomCoords, userCurrency, locationState.lat, locationState.lng, seekerMaxDistanceKm]);
+  }, [seekers, currentUser, isSeekingWork, userFaceSelfie, seekerTrade, seekerRate, seekerBio, seekerLocationName, seekerExperiences, seekerReferences, seekerCustomCoords, userCurrency, locationState.lat, locationState.lng, seekerMaxDistanceKm]);
 
   // Road Directions Driving Route between User Location and Active Gig
   useEffect(() => {
@@ -2805,6 +2886,32 @@ export default function App() {
       showToast('Your account is inactive until Main Admin approves your referral. You can browse freely, but cannot apply.', 'error');
       return;
     }
+
+    const validExperiences = normalizeSeekerExperiences(seekerExperiences).slice(0, 5);
+    const validReferences = normalizeSeekerReferences(seekerReferences).slice(0, 5);
+
+    if (enable) {
+      if (validExperiences.length < 1 && validReferences.length < 1) {
+        const msg = 'Add at least 1 work experience (role & details) and 1 supporting reference (name, contact & endorsement note) to become a Seeker.';
+        setSeekerFormError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+      if (validExperiences.length < 1) {
+        const msg = 'Please add at least 1 work experience (both Role / Job Title and Work Details) before becoming a Seeker.';
+        setSeekerFormError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+      if (validReferences.length < 1) {
+        const msg = 'Please add at least 1 supporting reference (Name, Contact, and Supporting Note) before becoming a Seeker.';
+        setSeekerFormError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+    }
+
+    setSeekerFormError(null);
     setIsUpdatingSeekerStatus(true);
     const now = Date.now();
     const targetLat = seekerCustomCoords?.lat ?? locationState.lat;
@@ -2826,10 +2933,20 @@ export default function App() {
           seekerLat: targetLat,
           seekerLon: targetLon,
           seekerUpdatedAt: now,
+          ...(enable
+            ? {
+                seekerExperiences: validExperiences,
+                seekerReferences: validReferences,
+              }
+            : {}),
         },
         { merge: true }
       );
       lastSeekerCoordsPushRef.current = { lat: targetLat, lng: targetLon, at: now };
+      if (enable) {
+        setSeekerExperiences(validExperiences);
+        setSeekerReferences(validReferences);
+      }
       setIsSeekingWork(enable);
       setShowSeekerEditor(false);
       setShowSeekerLocationSuggestions(false);
@@ -2850,6 +2967,8 @@ export default function App() {
           seekerLat: targetLat,
           seekerLon: targetLon,
           seekerUpdatedAt: now,
+          seekerExperiences: validExperiences,
+          seekerReferences: validReferences,
           distKm,
         };
         if (mapInstanceRef.current) {
@@ -4929,7 +5048,13 @@ export default function App() {
               seeker.displayName.toLowerCase().includes(q) ||
               seeker.seekerTrade.toLowerCase().includes(q) ||
               seeker.seekerBio.toLowerCase().includes(q) ||
-              seeker.seekerLocationName.toLowerCase().includes(q)
+              seeker.seekerLocationName.toLowerCase().includes(q) ||
+              (seeker.seekerExperiences || []).some(
+                (exp) => exp.role.toLowerCase().includes(q) || exp.details.toLowerCase().includes(q)
+              ) ||
+              (seeker.seekerReferences || []).some(
+                (ref) => ref.name.toLowerCase().includes(q) || ref.note.toLowerCase().includes(q)
+              )
             );
           });
 
@@ -5051,6 +5176,7 @@ export default function App() {
                             setActiveModal('auth');
                             return;
                           }
+                          setSeekerFormError(null);
                           setShowSeekerEditor(!showSeekerEditor);
                         }}
                         className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
@@ -5089,7 +5215,7 @@ export default function App() {
                   </div>
 
                   {showSeekerEditor && (
-                    <div className="mt-3 pt-3 border-t border-cyan-500/25 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="mt-3 pt-3 border-t border-cyan-500/25 grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="flex flex-col gap-1">
                         <label className={`text-[11px] font-bold ${isSeekingWork ? 'text-cyan-200' : 'text-slate-700'}`}>
                           Your Skill / Trade *
@@ -5177,16 +5303,226 @@ export default function App() {
                       </div>
                       <div className="flex flex-col gap-1">
                         <label className={`text-[11px] font-bold ${isSeekingWork ? 'text-cyan-200' : 'text-slate-700'}`}>
-                          Short Bio / Tools &amp; Experience
+                          Short Bio / Availability
                         </label>
                         <input
                           type="text"
                           value={seekerBio}
                           onChange={(e) => setSeekerBio(e.target.value)}
-                          placeholder="e.g. 5 yrs experience, available today"
+                          placeholder="e.g. Tools ready, available today"
                           className="px-3 py-1.5 text-xs rounded-xl bg-white text-slate-900 border border-slate-200 focus:outline-cyan-600"
                         />
                       </div>
+
+                      {/* Required Work Experience (at least 1) */}
+                      <div className="sm:col-span-2 flex flex-col gap-2 pt-2 border-t border-cyan-500/20">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className={`text-[11px] font-extrabold flex items-center gap-1.5 ${isSeekingWork ? 'text-cyan-200' : 'text-slate-800'}`}>
+                            <Briefcase className="w-3.5 h-3.5 text-cyan-500" />
+                            <span>Work Experience * (at least 1 required)</span>
+                          </label>
+                          {seekerExperiences.length < 5 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSeekerExperiences((prev) => [...prev, { role: '', duration: '', details: '' }])
+                              }
+                              className={`text-[11px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
+                                isSeekingWork
+                                  ? 'bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200'
+                                  : 'bg-cyan-100 hover:bg-cyan-200 text-cyan-800'
+                              }`}
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add Experience</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex flex-col gap-2">
+                          {seekerExperiences.map((exp, idx) => (
+                            <div
+                              key={idx}
+                              className="p-2.5 rounded-xl bg-white border border-slate-200 text-slate-900 flex flex-col gap-2 shadow-xs"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-cyan-700">
+                                  Experience #{idx + 1} {idx === 0 ? '(Required)' : ''}
+                                </span>
+                                {seekerExperiences.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSeekerExperiences((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                    className="text-red-500 hover:text-red-700 p-1 rounded-md cursor-pointer"
+                                    title="Remove experience"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <input
+                                  type="text"
+                                  value={exp.role}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setSeekerFormError(null);
+                                    setSeekerExperiences((prev) =>
+                                      prev.map((item, i) => (i === idx ? { ...item, role: val } : item))
+                                    );
+                                  }}
+                                  placeholder="Role / Job Title * (e.g. Residential Painter)"
+                                  className="sm:col-span-2 px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 border border-slate-200 text-slate-900 focus:bg-white focus:outline-cyan-600"
+                                />
+                                <input
+                                  type="text"
+                                  value={exp.duration}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setSeekerExperiences((prev) =>
+                                      prev.map((item, i) => (i === idx ? { ...item, duration: val } : item))
+                                    );
+                                  }}
+                                  placeholder="Duration (e.g. 3 yrs)"
+                                  className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 border border-slate-200 text-slate-900 focus:bg-white focus:outline-cyan-600"
+                                />
+                              </div>
+                              <textarea
+                                value={exp.details}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSeekerFormError(null);
+                                  setSeekerExperiences((prev) =>
+                                    prev.map((item, i) => (i === idx ? { ...item, details: val } : item))
+                                  );
+                                }}
+                                placeholder="Describe projects completed, tools used, or results *"
+                                rows={2}
+                                className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 border border-slate-200 text-slate-900 focus:bg-white focus:outline-cyan-600 resize-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Required Supporting Reference (at least 1) */}
+                      <div className="sm:col-span-2 flex flex-col gap-2 pt-2 border-t border-cyan-500/20">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className={`text-[11px] font-extrabold flex items-center gap-1.5 ${isSeekingWork ? 'text-cyan-200' : 'text-slate-800'}`}>
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                            <span>Supporting Reference * (at least 1 required)</span>
+                          </label>
+                          {seekerReferences.length < 5 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSeekerReferences((prev) => [
+                                  ...prev,
+                                  { name: '', relationship: '', contact: '', note: '' },
+                                ])
+                              }
+                              className={`text-[11px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
+                                isSeekingWork
+                                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200'
+                                  : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800'
+                              }`}
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add Reference</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex flex-col gap-2">
+                          {seekerReferences.map((ref, idx) => (
+                            <div
+                              key={idx}
+                              className="p-2.5 rounded-xl bg-white border border-emerald-200 text-slate-900 flex flex-col gap-2 shadow-xs"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                                  Reference #{idx + 1} {idx === 0 ? '(Required)' : ''}
+                                </span>
+                                {seekerReferences.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSeekerReferences((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                    className="text-red-500 hover:text-red-700 p-1 rounded-md cursor-pointer"
+                                    title="Remove reference"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  value={ref.name}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setSeekerFormError(null);
+                                    setSeekerReferences((prev) =>
+                                      prev.map((item, i) => (i === idx ? { ...item, name: val } : item))
+                                    );
+                                  }}
+                                  placeholder="Reference Full Name *"
+                                  className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 border border-slate-200 text-slate-900 focus:bg-white focus:outline-emerald-600"
+                                />
+                                <input
+                                  type="text"
+                                  value={ref.relationship}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setSeekerReferences((prev) =>
+                                      prev.map((item, i) => (i === idx ? { ...item, relationship: val } : item))
+                                    );
+                                  }}
+                                  placeholder="Role / Relation (e.g. Former Client)"
+                                  className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 border border-slate-200 text-slate-900 focus:bg-white focus:outline-emerald-600"
+                                />
+                              </div>
+                              <input
+                                type="text"
+                                value={ref.contact}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSeekerFormError(null);
+                                  setSeekerReferences((prev) =>
+                                    prev.map((item, i) => (i === idx ? { ...item, contact: val } : item))
+                                  );
+                                }}
+                                placeholder="Phone or Email to Verify Reference *"
+                                className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 border border-slate-200 text-slate-900 focus:bg-white focus:outline-emerald-600"
+                              />
+                              <textarea
+                                value={ref.note}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSeekerFormError(null);
+                                  setSeekerReferences((prev) =>
+                                    prev.map((item, i) => (i === idx ? { ...item, note: val } : item))
+                                  );
+                                }}
+                                placeholder="Supporting statement / how they vouch for your work *"
+                                rows={2}
+                                className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 border border-slate-200 text-slate-900 focus:bg-white focus:outline-emerald-600 resize-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {seekerFormError && (
+                        <div className="sm:col-span-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                          <span>{seekerFormError}</span>
+                        </div>
+                      )}
+
                       <div className="sm:col-span-2 flex justify-end pt-1">
                         <button
                           onClick={() => handleSaveSeekerStatus(true)}
@@ -5366,6 +5702,17 @@ export default function App() {
                               <span className="font-semibold text-cyan-700">{seeker.seekerTrade}</span>
                               {seeker.seekerRate ? ` • ${formatWithCurrency(seeker.seekerRate, userCurrency)}` : ''}
                               {seeker.seekerLocationName ? ` • ${seeker.seekerLocationName}` : ''}
+                            </p>
+                            <p className="text-[11px] text-slate-600 truncate mt-0.5">
+                              {seeker.seekerExperiences && seeker.seekerExperiences.length > 0
+                                ? `Exp: ${seeker.seekerExperiences[0].role}${seeker.seekerExperiences.length > 1 ? ` (+${seeker.seekerExperiences.length - 1})` : ''}`
+                                : 'Experience listed'}
+                              {' · '}
+                              <span className="text-emerald-700 font-semibold">
+                                {seeker.seekerReferences && seeker.seekerReferences.length > 0
+                                  ? `${seeker.seekerReferences.length} ${seeker.seekerReferences.length === 1 ? 'Reference' : 'References'} (${seeker.seekerReferences[0].name})`
+                                  : 'Reference pending'}
+                              </span>
                             </p>
                           </div>
                         </div>
@@ -9010,11 +9357,82 @@ export default function App() {
               <div className="p-5 flex flex-col gap-4 overflow-y-auto bg-white">
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
-                    Service &amp; Experience
+                    Overview &amp; Availability
                   </span>
                   <p className="text-sm text-slate-700 leading-relaxed">
                     {selectedMapSeeker.seekerBio || 'Verified local worker ready to start on short notice.'}
                   </p>
+                </div>
+
+                {/* Work Experience Section */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500 flex items-center gap-1.5">
+                      <Briefcase className="w-3.5 h-3.5 text-cyan-600" />
+                      <span>Work Experience ({selectedMapSeeker.seekerExperiences?.length || 0})</span>
+                    </span>
+                  </div>
+                  {selectedMapSeeker.seekerExperiences && selectedMapSeeker.seekerExperiences.length > 0 ? (
+                    <div className="flex flex-col gap-2">
+                      {selectedMapSeeker.seekerExperiences.map((exp, idx) => (
+                        <div
+                          key={idx}
+                          className="p-3 rounded-xl border border-slate-200 bg-slate-50/75 flex flex-col gap-1"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-extrabold text-slate-900">{exp.role}</span>
+                            {exp.duration && (
+                              <span className="text-[11px] font-semibold text-cyan-700 shrink-0 tabular-nums">
+                                {exp.duration}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">{exp.details}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400 italic">No detailed work experience added yet.</p>
+                  )}
+                </div>
+
+                {/* Supporting References Section */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Supporting References ({selectedMapSeeker.seekerReferences?.length || 0})</span>
+                    </span>
+                  </div>
+                  {selectedMapSeeker.seekerReferences && selectedMapSeeker.seekerReferences.length > 0 ? (
+                    <div className="flex flex-col gap-2">
+                      {selectedMapSeeker.seekerReferences.map((ref, idx) => (
+                        <div
+                          key={idx}
+                          className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/45 flex flex-col gap-1.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col min-w-0">
+                              <span className="text-xs font-extrabold text-slate-900 truncate">{ref.name}</span>
+                              {ref.relationship && (
+                                <span className="text-[11px] font-semibold text-emerald-700 truncate">
+                                  {ref.relationship}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-xs text-slate-700 leading-relaxed italic">
+                            &ldquo;{ref.note}&rdquo;
+                          </p>
+                          <div className="pt-1 border-t border-emerald-200/60 flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                            <span className="font-semibold text-slate-700 truncate">Contact: {ref.contact}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400 italic">No supporting references added yet.</p>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between gap-2 py-2.5 border-y border-slate-100 text-xs text-slate-600">
@@ -9166,6 +9584,43 @@ export default function App() {
               </div>
             </div>
 
+            {((hiringSeekerTarget.seekerExperiences && hiringSeekerTarget.seekerExperiences.length > 0) ||
+              (hiringSeekerTarget.seekerReferences && hiringSeekerTarget.seekerReferences.length > 0)) && (
+              <div className="max-h-44 overflow-y-auto flex flex-col gap-2 pr-0.5">
+                {hiringSeekerTarget.seekerExperiences && hiringSeekerTarget.seekerExperiences.length > 0 && (
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col gap-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                      <Briefcase className="w-3 h-3 text-cyan-600" />
+                      <span>Experience ({hiringSeekerTarget.seekerExperiences.length})</span>
+                    </span>
+                    {hiringSeekerTarget.seekerExperiences.map((exp, idx) => (
+                      <div key={idx} className="text-xs text-slate-700">
+                        <span className="font-bold text-slate-900">{exp.role}</span>
+                        {exp.duration ? <span className="text-cyan-700 font-semibold"> ({exp.duration})</span> : null}
+                        <p className="text-[11px] text-slate-600">{exp.details}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {hiringSeekerTarget.seekerReferences && hiringSeekerTarget.seekerReferences.length > 0 && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50/50 border border-emerald-200 flex flex-col gap-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 flex items-center gap-1">
+                      <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                      <span>Supporting References ({hiringSeekerTarget.seekerReferences.length})</span>
+                    </span>
+                    {hiringSeekerTarget.seekerReferences.map((ref, idx) => (
+                      <div key={idx} className="text-xs text-slate-700">
+                        <span className="font-bold text-slate-900">{ref.name}</span>
+                        {ref.relationship ? <span className="text-emerald-700"> · {ref.relationship}</span> : null}
+                        <p className="text-[11px] text-slate-600 italic">&ldquo;{ref.note}&rdquo;</p>
+                        <p className="text-[11px] font-semibold text-slate-700">Contact: {ref.contact}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <form onSubmit={handleSendHireRequest} className="flex flex-col gap-3">
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-bold text-slate-700">Job Details &amp; Offer *</label>
@@ -9274,17 +9729,6 @@ export default function App() {
                         : 'Verify ID for User Sub'}
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowPlanSelectionModal(false);
-                    handleContinueAfterSelfie();
-                  }}
-                  aria-label="Close plan selection"
-                  className="w-11 h-11 -mr-2 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
               </div>
               <p className="text-xs text-slate-300 leading-relaxed">
                 {planChoiceStep === 'choose'

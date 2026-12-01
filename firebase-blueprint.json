@@ -34,6 +34,8 @@
       "seekerLat": "number",
       "seekerLon": "number",
       "seekerUpdatedAt": "number",
+      "seekerExperiences": "array",
+      "seekerReferences": "array",
       "hireRequest": "object",
       "registeredAt": "number",
       "lastSeenAt": "number",
