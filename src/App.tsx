@@ -3712,7 +3712,7 @@ export default function App() {
       let friendlyMsg = 'Unable to sign in with Google. Please try again.';
       const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
       if (code === 'auth/unauthorized-domain') {
-        friendlyMsg = `Domain Authorization Notice: The current preview domain "${currentHost}" is not authorized in Firebase Auth settings. Please add "${currentHost}" in your Firebase Console under Authentication -> Settings -> Authorized domains, or try Sign In with Redirect.`;
+        friendlyMsg = `Domain Authorization Notice: The current preview domain "${currentHost}" is not authorized in Firebase Auth settings. Please add "${currentHost}" in your Firebase Console under Authentication -> Settings -> Authorized domains, or use Instant Demo Sign-In below.`;
       } else if (code === 'auth/network-request-failed') {
         friendlyMsg =
           'Network error reaching Google Auth. Check your internet connection or allow third-party requests/popups (disable ad-blocker or Brave Shields for this preview) and try again.';
@@ -3731,6 +3731,8 @@ export default function App() {
       setIsSigningIn(false);
     }
   };
+
+
 
   const handleSignOut = async () => {
     try {
