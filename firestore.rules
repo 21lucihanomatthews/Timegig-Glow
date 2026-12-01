@@ -1,6 +1,44 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isMainAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'timegig2026@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isTenant() {
+      return isMainAdmin() || (
+        request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.tenantVerificationStatus == 'approved'
+      );
+    }
+
+    function isCappedReferralTenantData(userData) {
+      return userData.get('referredViaMainTenant', false) == true
+        && userData.get('tenantVerificationStatus', 'none') == 'approved';
+    }
+
+    function parentReferralTenantWithinCap(reqData, existingData) {
+      let parentUid = reqData.get('parentTenantUid', '');
+      let tenantCode = reqData.get('tenantId', '');
+      let plan = reqData.get('chosenPlan', '');
+      let alreadyCountedSamePlan = existingData != null
+        && existingData.get('countedForParentUid', '') == parentUid
+        && existingData.get('countedPlan', '') == plan
+        && existingData.get('status', '') != 'rejected';
+      return parentUid == ''
+        || !tenantCode.matches('^tenant_.*')
+        || alreadyCountedSamePlan
+        || !exists(/databases/$(database)/documents/users/$(parentUid))
+        || !isCappedReferralTenantData(get(/databases/$(database)/documents/users/$(parentUid)).data)
+        || (
+          (plan != 'tenant_sub' || get(/databases/$(database)/documents/users/$(parentUid)).data.get('referralTenantCount', 0) < 10)
+          && (plan != 'user_sub' || get(/databases/$(database)/documents/users/$(parentUid)).data.get('referralUserSubCount', 0) < 100)
+        );
+    }
+
     match /gigs/{gigId} {
       allow read: if true;
       allow create: if request.auth != null;
@@ -9,11 +47,48 @@ service cloud.firestore {
     }
     match /users/{userId} {
       allow read: if true;
-      allow create: if true;
-      allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(['faceSelfie', 'selfieCapturedAt'])
-        || !('selfieCapturedAt' in resource.data)
-        || resource.data.selfieCapturedAt == null
-        || (resource.data.selfieCapturedAt is number && request.time.toMillis() - resource.data.selfieCapturedAt >= 2592000000);
+      allow create: if isMainAdmin()
+        || (
+          request.resource.data.get('tenantVerificationStatus', 'none') != 'approved'
+          && request.resource.data.get('userSubVerificationStatus', 'none') != 'approved'
+          && request.resource.data.get('referralApprovalStatus', 'pending') != 'approved'
+          && request.resource.data.get('referralTenantCount', 0) == 0
+          && request.resource.data.get('referralUserSubCount', 0) == 0
+          && request.resource.data.get('userSubInviteCount', 0) == 0
+          && !('tenantSubExpiresAt' in request.resource.data)
+          && !('userSubExpiresAt' in request.resource.data)
+        );
+      allow update: if (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['faceSelfie', 'selfieCapturedAt'])
+          || !('selfieCapturedAt' in resource.data)
+          || resource.data.selfieCapturedAt == null
+          || (resource.data.selfieCapturedAt is number && request.time.toMillis() - resource.data.selfieCapturedAt >= 2592000000)
+        )
+        && (
+          isMainAdmin()
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['tenantVerificationStatus', 'userSubVerificationStatus', 'referralApprovalStatus', 'tenantSubExpiresAt', 'userSubExpiresAt'])
+          || (
+            request.auth != null
+            && request.auth.uid == userId
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['tenantVerificationStatus']) || request.resource.data.tenantVerificationStatus != 'approved')
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['userSubVerificationStatus']) || request.resource.data.userSubVerificationStatus != 'approved')
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['referralApprovalStatus']) || request.resource.data.referralApprovalStatus != 'approved')
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['tenantSubExpiresAt', 'userSubExpiresAt'])
+          )
+        )
+        && (
+          isMainAdmin()
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['referredViaMainTenant'])
+          || (request.auth != null && request.auth.uid == userId)
+        )
+        && (
+          isMainAdmin()
+          || !isCappedReferralTenantData(resource.data)
+          || (
+            (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['referralTenantCount']) || (request.resource.data.referralTenantCount is number && request.resource.data.referralTenantCount >= 0 && request.resource.data.referralTenantCount <= 10))
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['referralUserSubCount']) || (request.resource.data.referralUserSubCount is number && request.resource.data.referralUserSubCount >= 0 && request.resource.data.referralUserSubCount <= 100))
+          )
+        );
       allow delete: if true;
     }
     match /marketplaceItems/{itemId} {
@@ -38,10 +113,37 @@ service cloud.firestore {
         && resource.data.userId == request.auth.uid;
     }
     match /tenantReferrals/{referralId} {
-      allow read: if true;
-      allow create: if request.auth != null;
-      allow update: if request.auth != null;
-      allow delete: if request.auth != null;
+      allow read: if request.auth != null && (
+        isMainAdmin()
+        || resource.data.applicantUid == request.auth.uid
+        || (isTenant() && resource.data.get('parentTenantUid', '') == request.auth.uid)
+      );
+      allow create: if request.auth != null
+        && (
+          isMainAdmin()
+          || (
+            request.resource.data.applicantUid == request.auth.uid
+            && request.resource.data.status == 'pending'
+            && request.resource.data.get('isFrozen', false) == false
+            && parentReferralTenantWithinCap(request.resource.data, null)
+          )
+        )
+        && (!('idFrontImage' in request.resource.data) || (request.resource.data.idFrontImage is string && request.resource.data.idFrontImage.size() <= 450000))
+        && (!('idBackImage' in request.resource.data) || (request.resource.data.idBackImage is string && request.resource.data.idBackImage.size() <= 450000));
+      allow update: if request.auth != null
+        && (
+          isMainAdmin()
+          || (
+            resource.data.applicantUid == request.auth.uid
+            && request.resource.data.applicantUid == request.auth.uid
+            && (request.resource.data.status == 'pending' || request.resource.data.status == resource.data.status)
+            && request.resource.data.get('isFrozen', false) == resource.data.get('isFrozen', false)
+            && parentReferralTenantWithinCap(request.resource.data, resource.data)
+          )
+        )
+        && (!('idFrontImage' in request.resource.data) || (request.resource.data.idFrontImage is string && request.resource.data.idFrontImage.size() <= 450000))
+        && (!('idBackImage' in request.resource.data) || (request.resource.data.idBackImage is string && request.resource.data.idBackImage.size() <= 450000));
+      allow delete: if isMainAdmin();
     }
   }
 }

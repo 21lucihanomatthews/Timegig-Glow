@@ -1,14 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Search, Plus, Minus, Layers, MapPin, Menu, PlusCircle, ShoppingBag, Ban, Navigation, ArrowLeft, Star, CheckCircle2, LogIn, LogOut, User, MessageCircle, Tag, Briefcase, Edit3, Trash2, Coins, Compass, CornerUpRight, CornerUpLeft, ArrowUp, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, Clock, Milestone, Car, Globe, UserCheck, UserX, Bell, AlertTriangle, Camera, Lock, Settings, Home, Copy, UserPlus, Info, HelpCircle, Sparkles } from 'lucide-react';
+import { Search, Plus, Minus, Layers, MapPin, Menu, PlusCircle, ShoppingBag, Ban, Navigation, ArrowLeft, Star, CheckCircle2, LogIn, LogOut, User, MessageCircle, Tag, Briefcase, Edit3, Trash2, Coins, Compass, CornerUpRight, CornerUpLeft, ArrowUp, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, Clock, Milestone, Car, Globe, UserCheck, UserX, Bell, AlertTriangle, Camera, Lock, Settings, Home, Copy, UserPlus, Info, HelpCircle, Sparkles, CreditCard, ShieldCheck, FileCheck2, Maximize2, XCircle, X, Send, Crown, Users, Volume2, VolumeX } from 'lucide-react';
 import { signInWithPopup, onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
-import { collection, addDoc, updateDoc, deleteDoc, doc, getDoc, setDoc, onSnapshot, query, orderBy, serverTimestamp } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc, getDoc, setDoc, onSnapshot, query, orderBy, where, serverTimestamp, increment } from 'firebase/firestore';
 import { db, auth, googleProvider, OperationType, handleFirestoreError } from './firebase';
 import { CurrencyInfo, SUPPORTED_CURRENCIES, getDefaultCurrency, detectCurrencyFromCoords, formatWithCurrency } from './currency';
 import { generateProfileMarkerHTML, generateSeekerMarkerHTML } from './coinMarker';
 import { FaceSelfieModal } from './FaceSelfieModal';
 import { FloatingToolsWallpaper } from './FloatingToolsWallpaper';
+import { IdDocumentCapture } from './IdDocumentCapture';
 
 interface Suggestion {
   place_id: number;
@@ -62,6 +63,7 @@ interface GigPost {
   declinedApplicantUid?: string | null;
   declinedAt?: number;
   cancellation?: GigCancellation;
+  createdAtMs?: number;
 }
 
 interface MarketplaceItem {
@@ -76,6 +78,7 @@ interface MarketplaceItem {
   seller: string;
   sellerPhoto?: string;
   userId?: string;
+  createdAtMs?: number;
 }
 
 interface SeekerProfile {
@@ -186,6 +189,41 @@ function formatDistanceAway(km: number): string {
   return `${Math.round(km)} km`;
 }
 
+function formatTimeAgo(ts?: number): string {
+  if (!ts || ts <= 0) return 'Recent';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `${diffDays}d ago`;
+}
+
+const MAIN_ADMIN_EMAIL = 'timegig2026@gmail.com';
+const REFERRAL_TENANT_MAX_TENANTS = 10;
+const REFERRAL_TENANT_MAX_USER_SUBS = 100;
+
+const parseReferralCode = (rawCode: string) => {
+  const code = (rawCode || '').trim();
+  const isMainTenantLink = code === 'main_tenant';
+  const isTenantLink = code.startsWith('tenant_') && code.length > 'tenant_'.length;
+  const isUserSubLink = code.startsWith('user_') && code.length > 'user_'.length;
+  const parentUid = isTenantLink
+    ? code.slice('tenant_'.length)
+    : isUserSubLink
+      ? code.slice('user_'.length)
+      : '';
+  return {
+    code,
+    isMainTenantLink,
+    isTenantLink,
+    isUserSubLink,
+    parentUid,
+  };
+};
+
 const speakVoice = (text: string) => {
   try {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -202,6 +240,72 @@ const speakVoice = (text: string) => {
     }
   } catch {
     // Ignore speech synthesis errors in restricted environments
+  }
+};
+
+let sharedAudioCtx: AudioContext | null = null;
+const getSharedAudioContext = (): AudioContext | null => {
+  try {
+    if (typeof window === 'undefined') return null;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+};
+
+const synthesizeFeatureClickTone = () => {
+  try {
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(940, now + 0.065);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.11, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.095);
+  } catch {
+    // Ignore audio synthesis errors
+  }
+};
+
+const synthesizeNotificationTone = () => {
+  try {
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [587.33, 880].forEach((freq, idx) => {
+      const start = now + idx * 0.11;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.13, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.25);
+    });
+  } catch {
+    // Ignore audio synthesis errors
   }
 };
 
@@ -250,6 +354,37 @@ export default function App() {
   const pendingWelcomeUserRef = useRef<{ displayName: string; photoURL?: string | null } | null>(null);
   const welcomedSessionUidRef = useRef<string | null>(null);
   const [activeModal, setActiveModal] = useState<string>('none');
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('timegig_sound_enabled') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  const playFeatureClickSound = () => {
+    if (soundEnabledRef.current) {
+      synthesizeFeatureClickTone();
+    }
+  };
+
+  const playNotificationSound = () => {
+    if (soundEnabledRef.current) {
+      synthesizeNotificationTone();
+    }
+  };
+
+  const gigsInitializedRef = useRef<boolean>(false);
+  const knownGigIdsRef = useRef<Set<string>>(new Set());
+  const itemsInitializedRef = useRef<boolean>(false);
+  const knownItemIdsRef = useRef<Set<string>>(new Set());
+  const seekersInitializedRef = useRef<boolean>(false);
+  const knownSeekerIdsRef = useRef<Set<string>>(new Set());
+
   const [tenantReferrals, setTenantReferrals] = useState<Array<{
     id: string;
     name: string;
@@ -263,8 +398,25 @@ export default function App() {
     commissionEarned: string;
     location: string;
     tenantId?: string;
+    parentTenantUid?: string;
+    parentUserSubUid?: string;
+    referredViaMainTenant?: boolean;
+    isUserSub?: boolean;
+    invitedViaUserSub?: boolean;
+    countedForParentUid?: string;
+    countedPlan?: string;
+    chosenPlan?: string;
+    idLayoutMode?: string;
+    tenantSubExpiresAt?: number;
+    userSubExpiresAt?: number;
+    createdAtMs?: number;
+    applicantUid?: string;
+    requestType?: string;
+    idFrontImage?: string;
+    idBackImage?: string;
   }>>([]);
   const [referralsSearchQuery, setReferralsSearchQuery] = useState<string>('');
+  const [referralsTypeFilter, setReferralsTypeFilter] = useState<'all' | 'user_sub' | 'tenants' | 'pending'>('all');
   const [selectedReferralDetail, setSelectedReferralDetail] = useState<{
     id: string;
     name: string;
@@ -277,7 +429,155 @@ export default function App() {
     networkTier: string;
     commissionEarned: string;
     location: string;
+    tenantId?: string;
+    parentTenantUid?: string;
+    parentUserSubUid?: string;
+    referredViaMainTenant?: boolean;
+    isUserSub?: boolean;
+    invitedViaUserSub?: boolean;
+    countedForParentUid?: string;
+    countedPlan?: string;
+    chosenPlan?: string;
+    idLayoutMode?: string;
+    tenantSubExpiresAt?: number;
+    userSubExpiresAt?: number;
+    createdAtMs?: number;
+    applicantUid?: string;
+    requestType?: string;
+    idFrontImage?: string;
+    idBackImage?: string;
   } | null>(null);
+  const [myReferredViaMainTenant, setMyReferredViaMainTenant] = useState<boolean>(false);
+  const [myParentTenantUid, setMyParentTenantUid] = useState<string>('');
+  const [myReferralSourceCode, setMyReferralSourceCode] = useState<string>('');
+  const [myInvitedViaUserSub, setMyInvitedViaUserSub] = useState<boolean>(false);
+  const [usersReferralMetaById, setUsersReferralMetaById] = useState<Record<string, {
+    referredViaMainTenant: boolean;
+    referralTenantCount: number;
+    referralUserSubCount: number;
+    userSubInviteCount: number;
+    tenantVerificationStatus: string;
+    userSubVerificationStatus: string;
+  }>>({});
+  const [fullScreenDocViewer, setFullScreenDocViewer] = useState<{ label: string; src: string } | null>(null);
+  const [pendingReferralCode, setPendingReferralCode] = useState<string>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const refParam = (params.get('ref') || '').trim();
+      const pathMatch = window.location.pathname.match(/\/ref\/([^/]+)/);
+      const urlRef = refParam || (pathMatch ? pathMatch[1].trim() : '');
+      if (urlRef) {
+        localStorage.setItem('timegig_pending_ref_code', urlRef);
+        return urlRef;
+      }
+      return localStorage.getItem('timegig_pending_ref_code') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  // Plan Selection, Referral Approval & ID Document Verification State (Single plan: Tenant Sub OR User Sub)
+  const [tenantVerificationStatus, setTenantVerificationStatus] = useState<'none' | 'pending' | 'approved' | 'rejected'>('none');
+  const [userSubVerificationStatus, setUserSubVerificationStatus] = useState<'none' | 'pending' | 'approved' | 'rejected'>('none');
+  const [selectedSubscriptionPlan, setSelectedSubscriptionPlan] = useState<'none' | 'tenant_sub' | 'user_sub'>(() => {
+    try {
+      const saved = localStorage.getItem('timegig_selected_plan');
+      return saved === 'tenant_sub' || saved === 'user_sub' ? saved : 'none';
+    } catch {
+      return 'none';
+    }
+  });
+  const [referralApprovalStatus, setReferralApprovalStatus] = useState<'pending' | 'approved' | 'rejected'>('pending');
+  const [tenantIdFrontImage, setTenantIdFrontImage] = useState<string | null>(null);
+  const [tenantIdBackImage, setTenantIdBackImage] = useState<string | null>(null);
+  const [tenantIdSingleSided, setTenantIdSingleSided] = useState<boolean>(false);
+  const [tenantVerifyPhone, setTenantVerifyPhone] = useState<string>('');
+  const [tenantVerifyLocation, setTenantVerifyLocation] = useState<string>('');
+  const [isSubmittingTenantVerify, setIsSubmittingTenantVerify] = useState<boolean>(false);
+
+  const [userSubIdFrontImage, setUserSubIdFrontImage] = useState<string | null>(null);
+  const [userSubIdBackImage, setUserSubIdBackImage] = useState<string | null>(null);
+  const [userSubIdSingleSided, setUserSubIdSingleSided] = useState<boolean>(false);
+  const [userSubVerifyPhone, setUserSubVerifyPhone] = useState<string>('');
+  const [userSubVerifyLocation, setUserSubVerifyLocation] = useState<string>('');
+  const [isSubmittingUserSubVerify, setIsSubmittingUserSubVerify] = useState<boolean>(false);
+
+  // Post-Selfie Single-Plan Selection Pop-up (Tenant Sub vs User Sub)
+  const [showPlanSelectionModal, setShowPlanSelectionModal] = useState<boolean>(false);
+  const [planChoiceStep, setPlanChoiceStep] = useState<'choose' | 'upload_id'>('choose');
+  const [planChoiceDraft, setPlanChoiceDraft] = useState<'tenant_sub' | 'user_sub' | null>(null);
+  const [planIdSingleSided, setPlanIdSingleSided] = useState<boolean>(false);
+  const [planIdFrontImage, setPlanIdFrontImage] = useState<string | null>(null);
+  const [planIdBackImage, setPlanIdBackImage] = useState<string | null>(null);
+  const [planVerifyPhone, setPlanVerifyPhone] = useState<string>('');
+  const [planVerifyLocation, setPlanVerifyLocation] = useState<string>('');
+  const [isSubmittingPlanVerify, setIsSubmittingPlanVerify] = useState<boolean>(false);
+
+  // Map Notification Bell State
+  const [showMapNotifications, setShowMapNotifications] = useState<boolean>(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'gig' | 'seeker' | 'item'>('all');
+  const [lastSeenNotifsAt, setLastSeenNotifsAt] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('timegig_last_seen_notifs_at'));
+      return Number.isFinite(saved) && saved > 0 ? saved : 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  // 30-Day Countdown State for Approved Plans (Tenant Sub & User Sub)
+  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+  const [isUserSubActive, setIsUserSubActive] = useState<boolean>(() => {
+    try {
+      const exp = Number(localStorage.getItem('timegig_user_sub_expires_at'));
+      return localStorage.getItem('timegig_user_sub_active') === '1' && Number.isFinite(exp) && exp > Date.now();
+    } catch {
+      return false;
+    }
+  });
+  const [userSubExpiresAt, setUserSubExpiresAt] = useState<number | null>(() => {
+    try {
+      const exp = Number(localStorage.getItem('timegig_user_sub_expires_at'));
+      return Number.isFinite(exp) && exp > 0 ? exp : null;
+    } catch {
+      return null;
+    }
+  });
+  const [tenantSubExpiresAt, setTenantSubExpiresAt] = useState<number | null>(() => {
+    try {
+      const exp = Number(localStorage.getItem('timegig_tenant_sub_expires_at'));
+      return Number.isFinite(exp) && exp > 0 ? exp : null;
+    } catch {
+      return null;
+    }
+  });
+  const [countdownNow, setCountdownNow] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const hasUserTimer = Boolean(isUserSubActive && userSubExpiresAt);
+    const hasTenantTimer = Boolean(tenantVerificationStatus === 'approved' && tenantSubExpiresAt);
+    if (!hasUserTimer && !hasTenantTimer) return;
+    setCountdownNow(Date.now());
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setCountdownNow(now);
+      if (userSubExpiresAt && now >= userSubExpiresAt) {
+        setIsUserSubActive(false);
+        setUserSubExpiresAt(null);
+        try {
+          localStorage.removeItem('timegig_user_sub_active');
+          localStorage.removeItem('timegig_user_sub_expires_at');
+        } catch {}
+      }
+      if (tenantSubExpiresAt && now >= tenantSubExpiresAt) {
+        setTenantSubExpiresAt(null);
+        try {
+          localStorage.removeItem('timegig_tenant_sub_expires_at');
+        } catch {}
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isUserSubActive, userSubExpiresAt, tenantVerificationStatus, tenantSubExpiresAt]);
   const [latestCreatedGig, setLatestCreatedGig] = useState<GigPost | null>(null);
   const [activeGig, setActiveGig] = useState<GigPost | null>(() => {
     try {
@@ -340,6 +640,9 @@ export default function App() {
   const [seekerCustomCoords, setSeekerCustomCoords] = useState<{ lat: number; lon: number } | null>(null);
   const seekerCustomCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
   const [hiringSeekerTarget, setHiringSeekerTarget] = useState<SeekerProfile | null>(null);
+  const [selectedMapSeeker, setSelectedMapSeeker] = useState<(SeekerProfile & { distKm: number }) | null>(null);
+  const [seekerBoardHireMsg, setSeekerBoardHireMsg] = useState<string>('');
+  const [isSendingBoardHire, setIsSendingBoardHire] = useState<boolean>(false);
   const [hireMessage, setHireMessage] = useState<string>('');
   const [isSendingHire, setIsSendingHire] = useState<boolean>(false);
   const [receivedHireNotice, setReceivedHireNotice] = useState<{
@@ -456,10 +759,143 @@ export default function App() {
   } | null>(null);
   const lastAcknowledgedCancelTimestampRef = useRef<number>(Date.now());
 
-  // Auth State
+  // Auth State & Role / Referral Status Derivation
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
   const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  const isMainAdmin = Boolean(
+    currentUser &&
+      currentUser.email?.toLowerCase() === MAIN_ADMIN_EMAIL
+  );
+  const isTenantSubApproved = Boolean(
+    currentUser && !isMainAdmin && tenantVerificationStatus === 'approved'
+  );
+  const isUserSubApproved = Boolean(
+    currentUser &&
+      !isMainAdmin &&
+      userSubVerificationStatus === 'approved' &&
+      (!userSubExpiresAt || userSubExpiresAt > countdownNow)
+  );
+  const shouldHideTenantSubIcon = Boolean(!isMainAdmin && isUserSubApproved);
+  const shouldHideUserSubIcon = Boolean(!isMainAdmin && isTenantSubApproved);
+  const isTenantUser = Boolean(
+    currentUser &&
+      (isMainAdmin || tenantVerificationStatus === 'approved')
+  );
+  const myReferralRecords = currentUser
+    ? tenantReferrals.filter(
+        (r) =>
+          r.applicantUid === currentUser.uid ||
+          (currentUser.email && r.email.toLowerCase() === currentUser.email.toLowerCase())
+      )
+    : [];
+  const isAccountFrozen = !isMainAdmin && myReferralRecords.some((r) => r.isFrozen);
+  const isUserApprovedToApply =
+    isMainAdmin ||
+    isTenantUser ||
+    isUserSubApproved ||
+    (!isAccountFrozen &&
+      (referralApprovalStatus === 'approved' || myReferralRecords.some((r) => r.status === 'approved')));
+  const isReferralInactive = Boolean(currentUser && !isUserApprovedToApply);
+  const isCurrentUserViaMainTenant = Boolean(
+    !isMainAdmin && (myReferredViaMainTenant || myReferralRecords.some((r) => r.referredViaMainTenant))
+  );
+
+  const effectiveSourceRefCode = (
+    pendingReferralCode ||
+    myReferralSourceCode ||
+    myReferralRecords[0]?.tenantId ||
+    ''
+  ).trim();
+  const parsedEffectiveSource = parseReferralCode(effectiveSourceRefCode);
+  const effectiveParentUid = (
+    (parsedEffectiveSource.parentUid && parsedEffectiveSource.parentUid !== currentUser?.uid
+      ? parsedEffectiveSource.parentUid
+      : '') ||
+    (myParentTenantUid && myParentTenantUid !== currentUser?.uid ? myParentTenantUid : '') ||
+    (myReferralRecords[0]?.parentTenantUid && myReferralRecords[0]?.parentTenantUid !== currentUser?.uid
+      ? myReferralRecords[0]?.parentTenantUid
+      : '')
+  );
+  const isEffectiveInvitedViaUserSub = Boolean(
+    parsedEffectiveSource.isUserSubLink ||
+    myInvitedViaUserSub ||
+    myReferralRecords.some((r) => r.invitedViaUserSub)
+  );
+  const parentUserMeta = effectiveParentUid ? usersReferralMetaById[effectiveParentUid] : undefined;
+  const isParentCappedReferralTenant = Boolean(
+    !isMainAdmin &&
+    effectiveParentUid &&
+    !isEffectiveInvitedViaUserSub &&
+    parentUserMeta?.referredViaMainTenant &&
+    parentUserMeta?.tenantVerificationStatus === 'approved'
+  );
+  const parentTenantSignupsUsed = parentUserMeta?.referralTenantCount || 0;
+  const parentUserSubSignupsUsed = parentUserMeta?.referralUserSubCount || 0;
+  const alreadyHoldsTenantSlotForParent = Boolean(
+    effectiveParentUid &&
+    myReferralRecords.some(
+      (r) =>
+        r.countedForParentUid === effectiveParentUid &&
+        r.countedPlan === 'tenant_sub' &&
+        r.status !== 'rejected'
+    )
+  );
+  const alreadyHoldsUserSubSlotForParent = Boolean(
+    effectiveParentUid &&
+    myReferralRecords.some(
+      (r) =>
+        r.countedForParentUid === effectiveParentUid &&
+        r.countedPlan === 'user_sub' &&
+        r.status !== 'rejected'
+    )
+  );
+  const isParentTenantCapReached = Boolean(
+    isParentCappedReferralTenant &&
+    !alreadyHoldsTenantSlotForParent &&
+    parentTenantSignupsUsed >= REFERRAL_TENANT_MAX_TENANTS
+  );
+  const isParentUserSubCapReached = Boolean(
+    isParentCappedReferralTenant &&
+    !alreadyHoldsUserSubSlotForParent &&
+    parentUserSubSignupsUsed >= REFERRAL_TENANT_MAX_USER_SUBS
+  );
+
+  // Keep referral tenant's non-rejected Tenant Sub & User Sub counts synced on users/{uid}
+  useEffect(() => {
+    if (!currentUser || !isTenantSubApproved || isMainAdmin) return;
+    const directChildren = tenantReferrals.filter(
+      (r) =>
+        r.id !== `referral_${currentUser.uid}` &&
+        r.applicantUid !== currentUser.uid &&
+        (r.parentTenantUid === currentUser.uid || r.tenantId === `tenant_${currentUser.uid}`)
+    );
+    const liveTenantCount = directChildren.filter(
+      (r) => r.status !== 'rejected' && isReferralTenantSub(r)
+    ).length;
+    const liveUserSubCount = directChildren.filter(
+      (r) => r.status !== 'rejected' && isReferralUserSub(r)
+    ).length;
+    const existingMeta = usersReferralMetaById[currentUser.uid];
+    if (
+      existingMeta &&
+      existingMeta.referralTenantCount === liveTenantCount &&
+      existingMeta.referralUserSubCount === liveUserSubCount
+    ) {
+      return;
+    }
+    const cappedTenant = isCurrentUserViaMainTenant
+      ? Math.min(REFERRAL_TENANT_MAX_TENANTS, liveTenantCount)
+      : liveTenantCount;
+    const cappedUserSub = isCurrentUserViaMainTenant
+      ? Math.min(REFERRAL_TENANT_MAX_USER_SUBS, liveUserSubCount)
+      : liveUserSubCount;
+    updateDoc(doc(db, 'users', currentUser.uid), {
+      referralTenantCount: cappedTenant,
+      referralUserSubCount: cappedUserSub,
+    }).catch(() => {});
+  }, [currentUser?.uid, isTenantSubApproved, isMainAdmin, tenantReferrals, usersReferralMetaById, isCurrentUserViaMainTenant]);
 
   // Face Selfie State (used as user's live location marker on the map, updatable once per month)
   const SELFIE_UPDATE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
@@ -593,6 +1029,14 @@ export default function App() {
       collection(db, 'users'),
       (snapshot) => {
         const map: Record<string, { displayName?: string; photoURL?: string }> = {};
+        const referralMetaMap: Record<string, {
+          referredViaMainTenant: boolean;
+          referralTenantCount: number;
+          referralUserSubCount: number;
+          userSubInviteCount: number;
+          tenantVerificationStatus: string;
+          userSubVerificationStatus: string;
+        }> = {};
         const seekerList: SeekerProfile[] = [];
         const activeUid = auth.currentUser?.uid;
 
@@ -601,6 +1045,14 @@ export default function App() {
           map[docSnap.id] = {
             displayName: data.displayName || undefined,
             photoURL: data.faceSelfie || data.photoURL || undefined,
+          };
+          referralMetaMap[docSnap.id] = {
+            referredViaMainTenant: Boolean(data.referredViaMainTenant),
+            referralTenantCount: typeof data.referralTenantCount === 'number' ? data.referralTenantCount : 0,
+            referralUserSubCount: typeof data.referralUserSubCount === 'number' ? data.referralUserSubCount : 0,
+            userSubInviteCount: typeof data.userSubInviteCount === 'number' ? data.userSubInviteCount : 0,
+            tenantVerificationStatus: typeof data.tenantVerificationStatus === 'string' ? data.tenantVerificationStatus : 'none',
+            userSubVerificationStatus: typeof data.userSubVerificationStatus === 'string' ? data.userSubVerificationStatus : 'none',
           };
 
           if (
@@ -625,7 +1077,86 @@ export default function App() {
           }
 
           if (activeUid && docSnap.id === activeUid) {
+            if (typeof data.referredViaMainTenant === 'boolean') {
+              setMyReferredViaMainTenant(data.referredViaMainTenant);
+            }
+            if (typeof data.parentTenantUid === 'string') {
+              setMyParentTenantUid(data.parentTenantUid);
+            }
+            if (typeof data.referralSourceCode === 'string') {
+              setMyReferralSourceCode(data.referralSourceCode);
+            }
+            if (typeof data.invitedViaUserSub === 'boolean') {
+              setMyInvitedViaUserSub(data.invitedViaUserSub);
+            }
             setIsSeekingWork(Boolean(data.isSeekingWork));
+            if (
+              data.tenantVerificationStatus === 'pending' ||
+              data.tenantVerificationStatus === 'approved' ||
+              data.tenantVerificationStatus === 'rejected' ||
+              data.tenantVerificationStatus === 'none'
+            ) {
+              setTenantVerificationStatus(data.tenantVerificationStatus);
+            }
+            if (
+              data.userSubVerificationStatus === 'pending' ||
+              data.userSubVerificationStatus === 'approved' ||
+              data.userSubVerificationStatus === 'rejected' ||
+              data.userSubVerificationStatus === 'none'
+            ) {
+              setUserSubVerificationStatus(data.userSubVerificationStatus);
+            }
+            if (
+              data.selectedSubscriptionPlan === 'tenant_sub' ||
+              data.selectedSubscriptionPlan === 'user_sub' ||
+              data.selectedSubscriptionPlan === 'none'
+            ) {
+              setSelectedSubscriptionPlan(data.selectedSubscriptionPlan);
+              try {
+                if (data.selectedSubscriptionPlan === 'none') {
+                  localStorage.removeItem('timegig_selected_plan');
+                } else {
+                  localStorage.setItem('timegig_selected_plan', data.selectedSubscriptionPlan);
+                }
+              } catch {}
+            }
+            if (
+              data.referralApprovalStatus === 'approved' ||
+              data.referralApprovalStatus === 'rejected' ||
+              data.referralApprovalStatus === 'pending'
+            ) {
+              setReferralApprovalStatus(data.referralApprovalStatus);
+            }
+            if (typeof data.tenantSubExpiresAt === 'number' && data.tenantSubExpiresAt > Date.now()) {
+              setTenantSubExpiresAt(data.tenantSubExpiresAt);
+              try {
+                localStorage.setItem('timegig_tenant_sub_expires_at', String(data.tenantSubExpiresAt));
+              } catch {}
+            } else if (data.tenantSubExpiresAt === null) {
+              setTenantSubExpiresAt(null);
+              try {
+                localStorage.removeItem('timegig_tenant_sub_expires_at');
+              } catch {}
+            }
+            if (
+              data.userSubVerificationStatus === 'approved' &&
+              typeof data.userSubExpiresAt === 'number' &&
+              data.userSubExpiresAt > Date.now()
+            ) {
+              setIsUserSubActive(true);
+              setUserSubExpiresAt(data.userSubExpiresAt);
+              try {
+                localStorage.setItem('timegig_user_sub_active', '1');
+                localStorage.setItem('timegig_user_sub_expires_at', String(data.userSubExpiresAt));
+              } catch {}
+            } else if (data.accountMode === 'standard' || data.userSubVerificationStatus !== 'approved') {
+              setIsUserSubActive(false);
+              setUserSubExpiresAt(null);
+              try {
+                localStorage.removeItem('timegig_user_sub_active');
+                localStorage.removeItem('timegig_user_sub_expires_at');
+              } catch {}
+            }
             if (!showSeekerEditorRef.current) {
               if (typeof data.seekerTrade === 'string' && data.seekerTrade) setSeekerTrade(data.seekerTrade);
               if (typeof data.seekerRate === 'string') setSeekerRate(data.seekerRate);
@@ -646,12 +1177,29 @@ export default function App() {
                 requestedAt: data.hireRequest.requestedAt,
               });
               speakVoice('You have a new hire request');
+              playNotificationSound();
             }
           }
         });
 
         seekerList.sort((a, b) => (b.seekerUpdatedAt || 0) - (a.seekerUpdatedAt || 0));
+        if (!seekersInitializedRef.current) {
+          knownSeekerIdsRef.current = new Set(seekerList.map((s) => s.uid));
+          seekersInitializedRef.current = true;
+        } else {
+          let hasNewSeeker = false;
+          seekerList.forEach((s) => {
+            if (!knownSeekerIdsRef.current.has(s.uid)) {
+              hasNewSeeker = true;
+            }
+          });
+          knownSeekerIdsRef.current = new Set(seekerList.map((s) => s.uid));
+          if (hasNewSeeker) {
+            playNotificationSound();
+          }
+        }
         setUsersById(map);
+        setUsersReferralMetaById(referralMetaMap);
         setSeekers(seekerList);
       },
       () => {
@@ -681,6 +1229,94 @@ export default function App() {
             (!remoteData?.registeredAt && !remoteData?.uid && !remoteData?.faceSelfie);
           hasCompletedGuide = Boolean(remoteData?.hasCompletedGuide);
 
+          const isMainAdminAccount =
+            user.email?.toLowerCase() === MAIN_ADMIN_EMAIL;
+
+          if (isMainAdminAccount) {
+            setTenantVerificationStatus('approved');
+            setUserSubVerificationStatus('none');
+            setSelectedSubscriptionPlan('tenant_sub');
+            setReferralApprovalStatus('approved');
+          } else {
+            if (
+              remoteData?.tenantVerificationStatus === 'pending' ||
+              remoteData?.tenantVerificationStatus === 'approved' ||
+              remoteData?.tenantVerificationStatus === 'rejected'
+            ) {
+              setTenantVerificationStatus(remoteData.tenantVerificationStatus);
+            } else {
+              setTenantVerificationStatus('none');
+            }
+
+            if (
+              remoteData?.userSubVerificationStatus === 'pending' ||
+              remoteData?.userSubVerificationStatus === 'approved' ||
+              remoteData?.userSubVerificationStatus === 'rejected'
+            ) {
+              setUserSubVerificationStatus(remoteData.userSubVerificationStatus);
+            } else {
+              setUserSubVerificationStatus('none');
+            }
+
+            if (
+              remoteData?.selectedSubscriptionPlan === 'tenant_sub' ||
+              remoteData?.selectedSubscriptionPlan === 'user_sub'
+            ) {
+              setSelectedSubscriptionPlan(remoteData.selectedSubscriptionPlan);
+              try {
+                localStorage.setItem('timegig_selected_plan', remoteData.selectedSubscriptionPlan);
+              } catch {}
+            } else if (remoteData?.tenantVerificationStatus === 'approved' || remoteData?.tenantVerificationStatus === 'pending') {
+              setSelectedSubscriptionPlan('tenant_sub');
+            } else {
+              setSelectedSubscriptionPlan('none');
+            }
+
+            if (
+              remoteData?.referralApprovalStatus === 'approved' ||
+              remoteData?.referralApprovalStatus === 'rejected' ||
+              remoteData?.referralApprovalStatus === 'pending'
+            ) {
+              setReferralApprovalStatus(remoteData.referralApprovalStatus);
+            } else if (
+              remoteData?.tenantVerificationStatus === 'approved' ||
+              remoteData?.userSubVerificationStatus === 'approved'
+            ) {
+              setReferralApprovalStatus('approved');
+            } else {
+              setReferralApprovalStatus('pending');
+            }
+          }
+
+          if (typeof remoteData?.tenantSubExpiresAt === 'number' && remoteData.tenantSubExpiresAt > Date.now()) {
+            setTenantSubExpiresAt(remoteData.tenantSubExpiresAt);
+            try {
+              localStorage.setItem('timegig_tenant_sub_expires_at', String(remoteData.tenantSubExpiresAt));
+            } catch {}
+          } else {
+            setTenantSubExpiresAt(null);
+          }
+
+          if (
+            remoteData?.userSubVerificationStatus === 'approved' &&
+            typeof remoteData?.userSubExpiresAt === 'number' &&
+            remoteData.userSubExpiresAt > Date.now()
+          ) {
+            setIsUserSubActive(true);
+            setUserSubExpiresAt(remoteData.userSubExpiresAt);
+            try {
+              localStorage.setItem('timegig_user_sub_active', '1');
+              localStorage.setItem('timegig_user_sub_expires_at', String(remoteData.userSubExpiresAt));
+            } catch {}
+          } else {
+            setIsUserSubActive(false);
+            setUserSubExpiresAt(null);
+            try {
+              localStorage.removeItem('timegig_user_sub_active');
+              localStorage.removeItem('timegig_user_sub_expires_at');
+            } catch {}
+          }
+
           // Sync profile while preserving registration vs returning status
           setDoc(
             userRef,
@@ -690,12 +1326,166 @@ export default function App() {
               displayName: user.displayName || 'User',
               photoURL: user.photoURL || '',
               lastSeenAt: Date.now(),
+              ...(!isMainAdminAccount && !remoteData?.referralApprovalStatus
+                ? { referralApprovalStatus: 'pending' }
+                : {}),
               ...(isNewRegistration ? { registeredAt: Date.now(), hasCompletedGuide: false } : {}),
             },
             { merge: true }
           ).catch(() => {
             // Non-blocking user profile sync
           });
+
+          // Track referral attribution (?ref=main_tenant, ?ref=tenant_<uid>, or ?ref=user_<uid>) for non-admin users
+          if (!isMainAdminAccount) {
+            let capturedRefCode = pendingReferralCode || '';
+            try {
+              const params = new URLSearchParams(window.location.search);
+              const refParam = (params.get('ref') || '').trim();
+              const pathMatch = window.location.pathname.match(/\/ref\/([^/]+)/);
+              const urlRef = refParam || (pathMatch ? pathMatch[1].trim() : '');
+              capturedRefCode = urlRef || capturedRefCode || localStorage.getItem('timegig_pending_ref_code') || '';
+            } catch {}
+
+            const parsedRef = parseReferralCode(capturedRefCode);
+            const normalizedRef = parsedRef.code;
+            const safeParsedParentUid =
+              parsedRef.parentUid && parsedRef.parentUid !== user.uid ? parsedRef.parentUid : '';
+
+            const existingRemoteMain = Boolean(remoteData?.referredViaMainTenant);
+            const existingRemoteParent =
+              typeof remoteData?.parentTenantUid === 'string' && remoteData.parentTenantUid !== user.uid
+                ? remoteData.parentTenantUid
+                : '';
+            const existingRemoteSourceCode =
+              typeof remoteData?.referralSourceCode === 'string' ? remoteData.referralSourceCode : '';
+            const existingRemoteViaUserSub = Boolean(remoteData?.invitedViaUserSub);
+
+            const isMainTenantLink = parsedRef.isMainTenantLink || (!normalizedRef && existingRemoteMain);
+            const isUserSubLink = parsedRef.isUserSubLink || (!normalizedRef && existingRemoteViaUserSub);
+            const safeParentTenantUid = safeParsedParentUid || existingRemoteParent;
+            const effectiveSourceCode = normalizedRef || existingRemoteSourceCode;
+
+            setMyReferredViaMainTenant(isMainTenantLink || existingRemoteMain);
+            setMyParentTenantUid(safeParentTenantUid);
+            setMyReferralSourceCode(effectiveSourceCode);
+            setMyInvitedViaUserSub(isUserSubLink || existingRemoteViaUserSub);
+
+            if (normalizedRef) {
+              setDoc(
+                userRef,
+                {
+                  ...(parsedRef.isMainTenantLink && !existingRemoteMain ? { referredViaMainTenant: true } : {}),
+                  ...(safeParsedParentUid && !existingRemoteParent ? { parentTenantUid: safeParsedParentUid } : {}),
+                  ...(normalizedRef && !existingRemoteSourceCode ? { referralSourceCode: normalizedRef } : {}),
+                  ...(parsedRef.isUserSubLink && !existingRemoteViaUserSub ? { invitedViaUserSub: true } : {}),
+                },
+                { merge: true }
+              ).catch(() => {});
+            }
+
+            const referralEntryRef = doc(db, 'tenantReferrals', `referral_${user.uid}`);
+            const isUserSubMode =
+              remoteData?.accountMode === 'user_sub' &&
+              typeof remoteData?.userSubExpiresAt === 'number' &&
+              remoteData.userSubExpiresAt > Date.now();
+
+            getDoc(referralEntryRef)
+              .then((refSnap) => {
+                if (!refSnap.exists()) {
+                  if (
+                    remoteData?.referralApprovalStatus !== 'approved' &&
+                    remoteData?.tenantVerificationStatus !== 'approved'
+                  ) {
+                    setDoc(referralEntryRef, {
+                      applicantUid: user.uid,
+                      requestType: isUserSubMode
+                        ? 'user_sub'
+                        : parsedRef.isMainTenantLink
+                          ? 'main_tenant_join'
+                          : 'app_referral',
+                      referredViaMainTenant: Boolean(parsedRef.isMainTenantLink || existingRemoteMain),
+                      parentTenantUid: safeParentTenantUid,
+                      ...(isUserSubLink && safeParentTenantUid ? { parentUserSubUid: safeParentTenantUid } : {}),
+                      invitedViaUserSub: Boolean(isUserSubLink),
+                      isUserSub: isUserSubMode,
+                      ...(isUserSubMode && remoteData?.userSubExpiresAt
+                        ? { userSubExpiresAt: remoteData.userSubExpiresAt }
+                        : {}),
+                      name: user.displayName || 'New Referral',
+                      email: user.email || '',
+                      phone: '',
+                      location: remoteData?.seekerLocationName || 'Local Area',
+                      photoURL: remoteData?.faceSelfie || user.photoURL || '',
+                      networkTier: parsedRef.isMainTenantLink || existingRemoteMain
+                        ? 'Tenant (via Main Tenant Link)'
+                        : parsedRef.isUserSubLink && safeParentTenantUid
+                          ? 'Member (via User Sub Link)'
+                          : safeParentTenantUid
+                            ? 'Member (via Tenant Link)'
+                            : isUserSubMode
+                              ? 'User Sub Referral'
+                              : 'App Referral (Awaiting Main Admin)',
+                      commissionEarned: '0.00',
+                      tenantId: effectiveSourceCode,
+                      status: 'pending',
+                      isFrozen: false,
+                      date: new Date().toISOString().split('T')[0],
+                      createdAtMs: Date.now(),
+                      createdAt: serverTimestamp(),
+                    }).catch(() => {});
+                  }
+                } else {
+                  const existingData = refSnap.data();
+                  const updates: Record<string, any> = {};
+                  if (existingData.referredViaMainTenant) {
+                    setMyReferredViaMainTenant(true);
+                    if (!existingRemoteMain) {
+                      setDoc(userRef, { referredViaMainTenant: true }, { merge: true }).catch(() => {});
+                    }
+                  }
+                  if (existingData.parentTenantUid && !safeParentTenantUid) {
+                    setMyParentTenantUid(existingData.parentTenantUid);
+                  }
+                  if (parsedRef.isMainTenantLink && !existingData.referredViaMainTenant && existingData.status === 'pending') {
+                    updates.referredViaMainTenant = true;
+                    updates.requestType = 'main_tenant_join';
+                    updates.tenantId = 'main_tenant';
+                    updates.networkTier = 'Tenant (via Main Tenant Link)';
+                  } else if (safeParsedParentUid && !existingData.parentTenantUid && !existingData.referredViaMainTenant) {
+                    updates.parentTenantUid = safeParsedParentUid;
+                    updates.tenantId = normalizedRef;
+                    if (parsedRef.isUserSubLink) {
+                      updates.invitedViaUserSub = true;
+                      updates.parentUserSubUid = safeParsedParentUid;
+                      updates.networkTier = 'Member (via User Sub Link)';
+                    }
+                  }
+                  if (isUserSubMode && !existingData.isUserSub) {
+                    updates.isUserSub = true;
+                    updates.userSubExpiresAt = remoteData?.userSubExpiresAt;
+                    if (existingData.requestType !== 'tenant_unlock' && existingData.requestType !== 'main_tenant_join') {
+                      updates.requestType = 'user_sub';
+                    }
+                  }
+                  if (Object.keys(updates).length > 0) {
+                    updateDoc(referralEntryRef, updates).catch(() => {});
+                  }
+                }
+                if (normalizedRef) {
+                  setPendingReferralCode('');
+                  try {
+                    localStorage.removeItem('timegig_pending_ref_code');
+                  } catch {}
+                }
+              })
+              .catch(() => {});
+          } else {
+            setMyReferredViaMainTenant(false);
+            setMyParentTenantUid('');
+            setMyReferralSourceCode('');
+            setMyInvitedViaUserSub(false);
+          }
 
           const remoteSelfie = remoteData?.faceSelfie as string | undefined;
           const remoteCapturedAt =
@@ -822,6 +1612,13 @@ export default function App() {
         pendingWelcomeTypeRef.current = null;
         pendingWelcomeUserRef.current = null;
         setWelcomeBackBanner(null);
+        setIsSeekingWork(false);
+        setTenantVerificationStatus('none');
+        setReferralApprovalStatus('pending');
+        setMyReferredViaMainTenant(false);
+        setMyParentTenantUid('');
+        setMyReferralSourceCode('');
+        setMyInvitedViaUserSub(false);
 
         let localSelfie: string | null = null;
         try {
@@ -836,47 +1633,36 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Update live user location marker immediately when face selfie or seeker status changes
+  // Show regular user location marker ONLY when user is NOT a seeker;
+  // when user becomes a seeker, remove it so ONLY the Seeker marker is shown at user location.
   useEffect(() => {
     userFaceSelfieRef.current = userFaceSelfie;
     isSeekingWorkRef.current = isSeekingWork;
-    if (markerRef.current) {
-      markerRef.current.setIcon(buildUserLocationIcon(userFaceSelfie, isSeekingWork));
-      if (isSeekingWork) {
-        const displayName = escapeHtml(currentUser?.displayName || 'You');
-        const safeTrade = escapeHtml(seekerTrade || 'Available');
-        const safeLoc = escapeHtml(seekerLocationName || 'Current Location');
-        const safeBio = escapeHtml(seekerBio || 'Ready to be hired right now.');
-        const formattedRate = seekerRate ? formatWithCurrency(seekerRate, userCurrency) : '';
-        const avatar = userFaceSelfie || currentUser?.photoURL || '';
-        const safePhoto = avatar ? escapeHtml(avatar) : '';
-        markerRef.current.bindPopup(`
-          <div class="p-2.5 max-w-xs font-sans">
-            <div class="flex flex-col gap-2">
-              <div class="flex items-center gap-2.5 pb-1.5 border-b border-slate-100">
-                <div class="w-10 h-10 rounded-full p-[2px] bg-gradient-to-tr from-cyan-400 to-teal-400 shadow-[0_0_12px_rgba(34,211,238,0.8)] shrink-0 overflow-hidden">
-                  ${
-                    safePhoto
-                      ? `<img src="${safePhoto}" alt="${displayName}" referrerpolicy="no-referrer" class="w-full h-full rounded-full object-cover bg-white" />`
-                      : `<div class="w-full h-full rounded-full bg-cyan-700 text-white text-xs font-bold flex items-center justify-center">${displayName.slice(0, 2).toUpperCase()}</div>`
-                  }
-                </div>
-                <div class="flex flex-col min-w-0 flex-1">
-                  <span class="text-xs font-extrabold text-slate-900 truncate">${displayName}</span>
-                  <span class="text-[10px] font-bold text-cyan-700 truncate">${safeTrade}</span>
-                </div>
-                ${formattedRate ? `<span class="text-xs font-black text-cyan-700 bg-cyan-50 px-2 py-0.5 rounded-lg border border-cyan-200 shrink-0">${escapeHtml(formattedRate)}</span>` : ''}
-              </div>
-              <p class="text-xs text-slate-600 leading-relaxed">${safeBio}</p>
-              <div class="text-[11px] text-cyan-700 font-bold">Ready to be Hired • ${safeLoc}</div>
-            </div>
-          </div>
-        `);
+
+    if (isSeekingWork) {
+      if (markerRef.current) {
+        markerRef.current.remove();
+        markerRef.current = null;
+      }
+    } else if (mapInstanceRef.current && !locationState.loading && locationState.lat && locationState.lng) {
+      const latLng = new L.LatLng(locationState.lat, locationState.lng);
+      const normalIcon = buildUserLocationIcon(userFaceSelfie, false);
+      if (!markerRef.current) {
+        markerRef.current = L.marker(latLng, { icon: normalIcon }).addTo(mapInstanceRef.current);
       } else {
+        markerRef.current.setLatLng(latLng);
+        markerRef.current.setIcon(normalIcon);
         markerRef.current.unbindPopup();
       }
     }
-  }, [userFaceSelfie, isSeekingWork, currentUser, seekerTrade, seekerRate, seekerBio, seekerLocationName, userCurrency]);
+
+    if (accuracyCircleRef.current) {
+      accuracyCircleRef.current.setStyle({
+        color: isSeekingWork ? '#06b6d4' : '#3b82f6',
+        fillColor: isSeekingWork ? '#06b6d4' : '#3b82f6',
+      });
+    }
+  }, [userFaceSelfie, isSeekingWork, locationState.lat, locationState.lng, locationState.loading]);
 
   useEffect(() => {
     seekerCustomCoordsRef.current = seekerCustomCoords;
@@ -935,8 +1721,25 @@ export default function App() {
           declinedApplicantUid: data.declinedApplicantUid || null,
           declinedAt: data.declinedAt || undefined,
           cancellation: data.cancellation || undefined,
+          createdAtMs: data.createdAt?.toMillis
+            ? data.createdAt.toMillis()
+            : typeof data.createdAt === 'number'
+              ? data.createdAt
+              : 0,
         });
       });
+      if (!gigsInitializedRef.current) {
+        knownGigIdsRef.current = new Set(gigList.map((g) => g.id));
+        gigsInitializedRef.current = true;
+      } else {
+        const hasNewGig = gigList.some(
+          (g) => g.status !== 'completed' && !knownGigIdsRef.current.has(g.id)
+        );
+        knownGigIdsRef.current = new Set(gigList.map((g) => g.id));
+        if (hasNewGig) {
+          playNotificationSound();
+        }
+      }
       setGigs(gigList);
     }, (error) => {
       try {
@@ -968,8 +1771,23 @@ export default function App() {
           seller: data.seller || 'Seller',
           sellerPhoto: data.sellerPhoto || undefined,
           userId: data.userId || undefined,
+          createdAtMs: data.createdAt?.toMillis
+            ? data.createdAt.toMillis()
+            : typeof data.createdAt === 'number'
+              ? data.createdAt
+              : 0,
         });
       });
+      if (!itemsInitializedRef.current) {
+        knownItemIdsRef.current = new Set(items.map((item) => item.id));
+        itemsInitializedRef.current = true;
+      } else {
+        const hasNewItem = items.some((item) => !knownItemIdsRef.current.has(item.id));
+        knownItemIdsRef.current = new Set(items.map((item) => item.id));
+        if (hasNewItem) {
+          playNotificationSound();
+        }
+      }
       setMarketplaceItems(items);
     }, (error) => {
       try {
@@ -982,52 +1800,226 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Initialize Firestore Tenant Referrals Listener (real user referrals only, no mock or demo data)
+  // Initialize Scoped Firestore Tenant Referrals Listener (real user referrals only)
+  // - Main Admin (timegig2026@gmail.com) receives ALL referrals including every User Sub referral & Main Tenant link join
+  // - Secondary approved Tenants receive their own referral records + members who joined via their tenant link
+  // - Standard users receive their own referral status records
   useEffect(() => {
-    const q = query(collection(db, 'tenantReferrals'), orderBy('createdAt', 'desc'));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const refs: Array<{
-        id: string;
-        name: string;
-        email: string;
-        phone: string;
-        date: string;
-        status: 'pending' | 'approved' | 'rejected';
-        photoURL?: string;
-        isFrozen?: boolean;
-        networkTier: string;
-        commissionEarned: string;
-        location: string;
-        tenantId?: string;
-      }> = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        refs.push({
-          id: docSnap.id,
-          name: data.name || 'Applicant',
-          email: data.email || '',
-          phone: data.phone || '',
-          date: data.date || (data.createdAt?.toDate ? data.createdAt.toDate().toISOString().split('T')[0] : 'Recent'),
-          status: (data.status as 'pending' | 'approved' | 'rejected') || 'pending',
-          photoURL: data.photoURL || undefined,
-          isFrozen: Boolean(data.isFrozen),
-          networkTier: data.networkTier || 'Tier 1 (Direct)',
-          commissionEarned: data.commissionEarned || '0.00',
-          location: data.location || 'Local Area',
-          tenantId: data.tenantId || undefined,
-        });
-      });
-      setTenantReferrals(refs);
-    }, (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'tenantReferrals');
-      } catch {
-        // Silently keep empty state if collection is not yet populated
-      }
-    });
+    if (!currentUser) {
+      setTenantReferrals([]);
+      return;
+    }
 
+    type ReferralRecord = {
+      id: string;
+      name: string;
+      email: string;
+      phone: string;
+      date: string;
+      status: 'pending' | 'approved' | 'rejected';
+      photoURL?: string;
+      isFrozen?: boolean;
+      networkTier: string;
+      commissionEarned: string;
+      location: string;
+      tenantId?: string;
+      parentTenantUid?: string;
+      parentUserSubUid?: string;
+      referredViaMainTenant?: boolean;
+      isUserSub?: boolean;
+      invitedViaUserSub?: boolean;
+      countedForParentUid?: string;
+      countedPlan?: string;
+      chosenPlan?: string;
+      idLayoutMode?: string;
+      tenantSubExpiresAt?: number;
+      userSubExpiresAt?: number;
+      createdAtMs?: number;
+      applicantUid?: string;
+      requestType?: string;
+      idFrontImage?: string;
+      idBackImage?: string;
+    };
+
+    const mapDocToReferral = (docSnap: any): ReferralRecord => {
+      const data = docSnap.data();
+      const statusVal = (data.status as 'pending' | 'approved' | 'rejected') || 'pending';
+      const createdAtMs =
+        typeof data.createdAtMs === 'number'
+          ? data.createdAtMs
+          : data.createdAt?.toMillis
+            ? data.createdAt.toMillis()
+            : typeof data.userSubStartedAt === 'number'
+              ? data.userSubStartedAt
+              : 0;
+      return {
+        id: docSnap.id,
+        name: data.name || 'Applicant',
+        email: data.email || '',
+        phone: data.phone || '',
+        date: data.date || (data.createdAt?.toDate ? data.createdAt.toDate().toISOString().split('T')[0] : 'Recent'),
+        status: statusVal,
+        photoURL: data.photoURL || undefined,
+        isFrozen: Boolean(data.isFrozen),
+        networkTier: data.networkTier || 'Tier 1 (Direct)',
+        commissionEarned: data.commissionEarned || '0.00',
+        location: data.location || 'Local Area',
+        tenantId: data.tenantId || undefined,
+        parentTenantUid: data.parentTenantUid || undefined,
+        parentUserSubUid: data.parentUserSubUid || undefined,
+        referredViaMainTenant: Boolean(data.referredViaMainTenant || data.tenantId === 'main_tenant'),
+        isUserSub: Boolean(data.isUserSub || data.requestType === 'user_sub' || data.chosenPlan === 'user_sub'),
+        invitedViaUserSub: Boolean(data.invitedViaUserSub || (typeof data.tenantId === 'string' && data.tenantId.startsWith('user_'))),
+        countedForParentUid: data.countedForParentUid || undefined,
+        countedPlan: data.countedPlan || undefined,
+        chosenPlan: data.chosenPlan || (data.requestType === 'user_sub' ? 'user_sub' : (data.requestType === 'tenant_sub' || data.requestType === 'tenant_unlock' || data.requestType === 'main_tenant_join' ? 'tenant_sub' : undefined)),
+        idLayoutMode: data.idLayoutMode || undefined,
+        tenantSubExpiresAt: typeof data.tenantSubExpiresAt === 'number' ? data.tenantSubExpiresAt : undefined,
+        userSubExpiresAt: typeof data.userSubExpiresAt === 'number' ? data.userSubExpiresAt : undefined,
+        createdAtMs,
+        applicantUid: data.applicantUid || undefined,
+        requestType: data.requestType || undefined,
+        idFrontImage: data.idFrontImage || undefined,
+        idBackImage: data.idBackImage || undefined,
+      };
+    };
+
+    const applyMergedRecords = (records: ReferralRecord[]) => {
+      records.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+      const activeUid = currentUser.uid;
+      const activeEmail = currentUser.email?.toLowerCase();
+      let matchedTenantUnlockStatus: 'pending' | 'approved' | 'rejected' | null = null;
+      let matchedUserSubStatus: 'pending' | 'approved' | 'rejected' | null = null;
+      let matchedAppApprovalStatus: 'pending' | 'approved' | 'rejected' | null = null;
+      let matchedChosenPlan: 'tenant_sub' | 'user_sub' | null = null;
+      let matchedTenantExp: number | null = null;
+      let matchedUserExp: number | null = null;
+
+      records.forEach((item) => {
+        const isCurrentUserMatch = Boolean(
+          item.applicantUid === activeUid ||
+            (activeEmail && item.email.toLowerCase() === activeEmail)
+        );
+        if (isCurrentUserMatch && !isMainAdmin) {
+          const itemIsUserSub = Boolean(item.chosenPlan === 'user_sub' || item.requestType === 'user_sub' || item.isUserSub);
+          const itemIsTenant = !itemIsUserSub && Boolean(
+            item.chosenPlan === 'tenant_sub' ||
+            item.requestType === 'tenant_sub' ||
+            item.requestType === 'tenant_unlock' ||
+            item.requestType === 'main_tenant_join' ||
+            item.referredViaMainTenant
+          );
+          if (itemIsTenant) {
+            if (!matchedChosenPlan) matchedChosenPlan = 'tenant_sub';
+            if (item.status === 'approved') {
+              matchedTenantUnlockStatus = 'approved';
+              if (item.tenantSubExpiresAt && item.tenantSubExpiresAt > Date.now()) {
+                matchedTenantExp = item.tenantSubExpiresAt;
+              }
+            } else if (!matchedTenantUnlockStatus) {
+              matchedTenantUnlockStatus = item.status;
+            }
+          } else if (itemIsUserSub) {
+            if (!matchedChosenPlan) matchedChosenPlan = 'user_sub';
+            if (item.status === 'approved') {
+              matchedUserSubStatus = 'approved';
+              if (item.userSubExpiresAt && item.userSubExpiresAt > Date.now()) {
+                matchedUserExp = item.userSubExpiresAt;
+              }
+            } else if (!matchedUserSubStatus) {
+              matchedUserSubStatus = item.status;
+            }
+          }
+          if (item.status === 'approved' && !item.isFrozen) {
+            matchedAppApprovalStatus = 'approved';
+          } else if (item.status === 'rejected' && matchedAppApprovalStatus !== 'approved') {
+            matchedAppApprovalStatus = 'rejected';
+          } else if (!matchedAppApprovalStatus) {
+            matchedAppApprovalStatus = item.status;
+          }
+        }
+      });
+
+      setTenantReferrals(records);
+      if (!isMainAdmin) {
+        if (matchedChosenPlan) {
+          setSelectedSubscriptionPlan(matchedChosenPlan);
+        }
+        if (matchedTenantUnlockStatus) {
+          setTenantVerificationStatus(matchedTenantUnlockStatus);
+        }
+        if (matchedUserSubStatus) {
+          setUserSubVerificationStatus(matchedUserSubStatus);
+        }
+        if (matchedTenantExp) {
+          setTenantSubExpiresAt(matchedTenantExp);
+        }
+        if (matchedUserExp && matchedUserSubStatus === 'approved') {
+          setIsUserSubActive(true);
+          setUserSubExpiresAt(matchedUserExp);
+        }
+        if (matchedAppApprovalStatus) {
+          setReferralApprovalStatus(matchedAppApprovalStatus);
+        }
+      }
+    };
+
+    if (isMainAdmin) {
+      const q = query(collection(db, 'tenantReferrals'), orderBy('createdAt', 'desc'));
+      const unsubscribe = onSnapshot(q, (snapshot) => {
+        const refs: ReferralRecord[] = [];
+        snapshot.forEach((docSnap) => refs.push(mapDocToReferral(docSnap)));
+        applyMergedRecords(refs);
+      }, (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'tenantReferrals');
+        } catch {}
+      });
+      return () => unsubscribe();
+    }
+
+    if (isTenantUser) {
+      const ownMap = new Map<string, ReferralRecord>();
+      const networkMap = new Map<string, ReferralRecord>();
+      const emitCombined = () => {
+        const combined = new Map<string, ReferralRecord>();
+        networkMap.forEach((v, k) => combined.set(k, v));
+        ownMap.forEach((v, k) => combined.set(k, v));
+        applyMergedRecords(Array.from(combined.values()));
+      };
+
+      const unsubOwn = onSnapshot(
+        query(collection(db, 'tenantReferrals'), where('applicantUid', '==', currentUser.uid)),
+        (snap) => {
+          ownMap.clear();
+          snap.forEach((d) => ownMap.set(d.id, mapDocToReferral(d)));
+          emitCombined();
+        },
+        () => {}
+      );
+      const unsubNetwork = onSnapshot(
+        query(collection(db, 'tenantReferrals'), where('parentTenantUid', '==', currentUser.uid)),
+        (snap) => {
+          networkMap.clear();
+          snap.forEach((d) => networkMap.set(d.id, mapDocToReferral(d)));
+          emitCombined();
+        },
+        () => {}
+      );
+      return () => {
+        unsubOwn();
+        unsubNetwork();
+      };
+    }
+
+    const qOwn = query(collection(db, 'tenantReferrals'), where('applicantUid', '==', currentUser.uid));
+    const unsubscribe = onSnapshot(qOwn, (snapshot) => {
+      const refs: ReferralRecord[] = [];
+      snapshot.forEach((docSnap) => refs.push(mapDocToReferral(docSnap)));
+      applyMergedRecords(refs);
+    }, () => {});
     return () => unsubscribe();
-  }, []);
+  }, [currentUser?.uid, currentUser?.email, isMainAdmin, isTenantUser]);
 
   // Real-time Lifecycle Sync:
   // 1) Pop up centered applicant modal for gig owner when someone applies
@@ -1223,13 +2215,20 @@ export default function App() {
 
       if (mapInstanceRef.current) {
         const latLng = new L.LatLng(latitude, longitude);
-        const customIcon = buildUserLocationIcon(userFaceSelfieRef.current, isSeekingWorkRef.current);
 
-        if (!markerRef.current) {
-          markerRef.current = L.marker(latLng, { icon: customIcon }).addTo(mapInstanceRef.current);
+        if (isSeekingWorkRef.current) {
+          if (markerRef.current) {
+            markerRef.current.remove();
+            markerRef.current = null;
+          }
         } else {
-          markerRef.current.setLatLng(latLng);
-          markerRef.current.setIcon(customIcon);
+          const customIcon = buildUserLocationIcon(userFaceSelfieRef.current, false);
+          if (!markerRef.current) {
+            markerRef.current = L.marker(latLng, { icon: customIcon }).addTo(mapInstanceRef.current);
+          } else {
+            markerRef.current.setLatLng(latLng);
+            markerRef.current.setIcon(customIcon);
+          }
         }
 
         // Center on user ONLY on first load
@@ -1241,8 +2240,8 @@ export default function App() {
         if (!accuracyCircleRef.current) {
           accuracyCircleRef.current = L.circle(latLng, {
             radius: accuracy,
-            color: '#3b82f6',
-            fillColor: '#3b82f6',
+            color: isSeekingWorkRef.current ? '#06b6d4' : '#3b82f6',
+            fillColor: isSeekingWorkRef.current ? '#06b6d4' : '#3b82f6',
             fillOpacity: 0.15,
             weight: 1,
           }).addTo(mapInstanceRef.current);
@@ -1370,8 +2369,8 @@ export default function App() {
               </div>
             </div>
           ` : gig.status === 'open' ? `
-            <button id="apply-btn-${gig.id}" class="mt-2 w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-1.5">
-              Apply to Gig
+            <button id="apply-btn-${gig.id}" class="mt-2 w-full py-2 ${isReferralInactive ? 'bg-amber-600 hover:bg-amber-700' : 'bg-blue-600 hover:bg-blue-700'} text-white font-semibold text-xs rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-1.5">
+              ${isReferralInactive ? 'Inactive — Approval Needed' : 'Apply to Gig'}
             </button>
           ` : gig.status === 'pending' ? `
             <div class="text-center text-xs font-semibold text-amber-800 bg-amber-50 py-2 rounded-xl border border-amber-200 mt-2">
@@ -1463,7 +2462,7 @@ export default function App() {
 
       gigMarkersRef.current[gig.id] = marker;
     });
-  }, [gigs, activeGig, currentUser, userCurrency, usersById]);
+  }, [gigs, activeGig, currentUser, userCurrency, usersById, isReferralInactive]);
 
   // Render Glowing Face Selfie Markers for All Active Seekers on the Map
   useEffect(() => {
@@ -1472,30 +2471,49 @@ export default function App() {
     Object.values(seekerMarkersRef.current).forEach((m) => m.remove());
     seekerMarkersRef.current = {};
 
-    seekers
+    const effectiveSeekers: SeekerProfile[] = seekers.filter(
+      (s) => !(currentUser && s.uid === currentUser.uid && !isSeekingWork)
+    );
+
+    if (currentUser && isSeekingWork) {
+      const myLat = seekerCustomCoords ? seekerCustomCoords.lat : locationState.lat;
+      const myLon = seekerCustomCoords ? seekerCustomCoords.lon : locationState.lng;
+      const existingIdx = effectiveSeekers.findIndex((s) => s.uid === currentUser.uid);
+      const mySeekerEntry: SeekerProfile = {
+        uid: currentUser.uid,
+        displayName: currentUser.displayName || 'Seeker',
+        faceSelfie: userFaceSelfie || undefined,
+        photoURL: currentUser.photoURL || undefined,
+        isSeekingWork: true,
+        seekerTrade: seekerTrade || 'Handyman',
+        seekerRate: seekerRate || '',
+        seekerBio: seekerBio || '',
+        seekerLocationName: seekerLocationName || 'Current Location',
+        seekerLat: myLat,
+        seekerLon: myLon,
+      };
+      if (existingIdx >= 0) {
+        effectiveSeekers[existingIdx] = mySeekerEntry;
+      } else {
+        effectiveSeekers.push(mySeekerEntry);
+      }
+    }
+
+    effectiveSeekers
       .map((seeker) => ({
         seeker,
         distKm: getDistanceMeters(locationState.lat, locationState.lng, seeker.seekerLat, seeker.seekerLon) / 1000,
       }))
       .filter(({ seeker, distKm }) => {
         const isMe = Boolean(currentUser && seeker.uid === currentUser.uid);
-        if (!isMe && seekerMaxDistanceKm !== null && distKm > seekerMaxDistanceKm) {
+        if (isMe) return true;
+        if (seekerMaxDistanceKm !== null && distKm > seekerMaxDistanceKm) {
           return false;
         }
-        if (!isMe) return true;
-        if (!markerRef.current) return true;
-        return distKm * 1000 >= 50;
+        return true;
       })
       .forEach(({ seeker, distKm }) => {
-        const isMe = Boolean(currentUser && seeker.uid === currentUser.uid);
         const avatarPhoto = seeker.faceSelfie || seeker.photoURL;
-        const safeName = escapeHtml(seeker.displayName || 'Seeker');
-        const safeTrade = escapeHtml(seeker.seekerTrade || 'Available');
-        const safeLoc = escapeHtml(seeker.seekerLocationName || 'Nearby');
-        const safeDist = escapeHtml(formatDistanceAway(distKm));
-        const safeBio = escapeHtml(seeker.seekerBio || 'Ready to work right away.');
-        const safePhoto = avatarPhoto ? escapeHtml(avatarPhoto) : '';
-        const formattedRate = seeker.seekerRate ? formatWithCurrency(seeker.seekerRate, userCurrency) : '';
 
         const seekerIcon = L.divIcon({
           className: 'custom-seeker-marker',
@@ -1516,56 +2534,15 @@ export default function App() {
           zIndexOffset: 250,
         }).addTo(mapInstanceRef.current!);
 
-        const popupContent = document.createElement('div');
-        popupContent.className = 'p-2.5 max-w-xs font-sans';
-        popupContent.innerHTML = `
-          <div class="flex flex-col gap-2">
-            <div class="flex items-center gap-2.5 pb-1.5 border-b border-slate-100">
-              <div class="w-10 h-10 rounded-full p-[2px] bg-gradient-to-tr from-cyan-400 to-teal-400 shadow-[0_0_12px_rgba(34,211,238,0.8)] shrink-0 overflow-hidden">
-                ${
-                  safePhoto
-                    ? `<img src="${safePhoto}" alt="${safeName}" referrerpolicy="no-referrer" class="w-full h-full rounded-full object-cover bg-white" />`
-                    : `<div class="w-full h-full rounded-full bg-cyan-700 text-white text-xs font-bold flex items-center justify-center">${safeName.slice(0, 2).toUpperCase()}</div>`
-                }
-              </div>
-              <div class="flex flex-col min-w-0 flex-1">
-                <span class="text-xs font-extrabold text-slate-900 truncate">${safeName}</span>
-                <span class="text-[10px] font-bold text-cyan-700 truncate">${safeTrade}</span>
-              </div>
-              ${formattedRate ? `<span class="text-xs font-black text-cyan-700 bg-cyan-50 px-2 py-0.5 rounded-lg border border-cyan-200 shrink-0">${escapeHtml(formattedRate)}</span>` : ''}
-            </div>
-            <p class="text-xs text-slate-600 leading-relaxed">${safeBio}</p>
-            <div class="text-[11px] text-slate-500 font-medium">${safeDist} away • ${safeLoc}</div>
-            ${
-              isMe
-                ? `<div class="mt-1 w-full py-1.5 text-center bg-cyan-50 text-cyan-800 border border-cyan-200 font-bold text-xs rounded-xl">Ready to be Hired (You)</div>`
-                : `<button id="hire-seeker-btn-${escapeHtml(seeker.uid)}" class="mt-1 w-full py-2 bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-xs rounded-xl shadow-md transition-colors cursor-pointer">
-                    Hire Seeker
-                  </button>`
-            }
-          </div>
-        `;
-
-        marker.bindPopup(popupContent);
-
-        marker.on('popupopen', () => {
-          const hireBtn = document.getElementById(`hire-seeker-btn-${seeker.uid}`);
-          if (hireBtn) {
-            hireBtn.onclick = () => {
-              mapInstanceRef.current?.closePopup();
-              if (!currentUser) {
-                setActiveModal('auth');
-                return;
-              }
-              setHiringSeekerTarget(seeker);
-              setHireMessage('');
-            };
-          }
+        marker.on('click', () => {
+          setShowMapNotifications(false);
+          setSelectedMapSeeker({ ...seeker, distKm });
+          setSeekerBoardHireMsg('');
         });
 
         seekerMarkersRef.current[seeker.uid] = marker;
       });
-  }, [seekers, currentUser, userCurrency, locationState.lat, locationState.lng, seekerMaxDistanceKm]);
+  }, [seekers, currentUser, isSeekingWork, userFaceSelfie, seekerTrade, seekerRate, seekerBio, seekerLocationName, seekerCustomCoords, userCurrency, locationState.lat, locationState.lng, seekerMaxDistanceKm]);
 
   // Road Directions Driving Route between User Location and Active Gig
   useEffect(() => {
@@ -1802,21 +2779,30 @@ export default function App() {
 
   const handleViewSeekerOnMap = (seeker: SeekerProfile) => {
     setActiveModal('none');
+    setShowMapNotifications(false);
+    const distKm = getDistanceMeters(locationState.lat, locationState.lng, seeker.seekerLat, seeker.seekerLon) / 1000;
+    if (seekerMaxDistanceKm !== null && distKm > seekerMaxDistanceKm) {
+      setSeekerMaxDistanceKm(null);
+    }
     if (mapInstanceRef.current) {
-      mapInstanceRef.current.flyTo([seeker.seekerLat, seeker.seekerLon], 16, { animate: true, duration: 1.2 });
+      mapInstanceRef.current.flyTo([seeker.seekerLat, seeker.seekerLon], 16, { animate: true, duration: 1.0 });
       setTimeout(() => {
-        if (seekerMarkersRef.current[seeker.uid]) {
-          seekerMarkersRef.current[seeker.uid].openPopup();
-        } else if (seeker.uid === currentUser?.uid) {
-          markerRef.current?.openPopup();
-        }
-      }, 1300);
+        setSelectedMapSeeker({ ...seeker, distKm });
+        setSeekerBoardHireMsg('');
+      }, 900);
+    } else {
+      setSelectedMapSeeker({ ...seeker, distKm });
+      setSeekerBoardHireMsg('');
     }
   };
 
   const handleSaveSeekerStatus = async (enable: boolean) => {
     if (!currentUser) {
       setActiveModal('auth');
+      return;
+    }
+    if (enable && isReferralInactive) {
+      showToast('Your account is inactive until Main Admin approves your referral. You can browse freely, but cannot apply.', 'error');
       return;
     }
     setIsUpdatingSeekerStatus(true);
@@ -1850,15 +2836,27 @@ export default function App() {
 
       if (enable) {
         setActiveModal('none');
+        const distKm = getDistanceMeters(locationState.lat, locationState.lng, targetLat, targetLon) / 1000;
+        const mySeekerObj: SeekerProfile & { distKm: number } = {
+          uid: currentUser.uid,
+          displayName: currentUser.displayName || 'Seeker',
+          faceSelfie: userFaceSelfie || undefined,
+          photoURL: currentUser.photoURL || undefined,
+          isSeekingWork: true,
+          seekerTrade: seekerTrade || 'Handyman',
+          seekerRate: seekerRate.trim().slice(0, 40),
+          seekerBio: seekerBio.trim().slice(0, 300),
+          seekerLocationName: (seekerLocationName.trim() || 'Current Location').slice(0, 120),
+          seekerLat: targetLat,
+          seekerLon: targetLon,
+          seekerUpdatedAt: now,
+          distKm,
+        };
         if (mapInstanceRef.current) {
-          mapInstanceRef.current.flyTo([targetLat, targetLon], 16, { animate: true, duration: 1.2 });
+          mapInstanceRef.current.flyTo([targetLat, targetLon], 16, { animate: true, duration: 1.0 });
           setTimeout(() => {
-            if (seekerMarkersRef.current[currentUser.uid]) {
-              seekerMarkersRef.current[currentUser.uid].openPopup();
-            } else {
-              markerRef.current?.openPopup();
-            }
-          }, 1350);
+            setSelectedMapSeeker(mySeekerObj);
+          }, 950);
         }
       }
 
@@ -1880,6 +2878,10 @@ export default function App() {
     e.preventDefault();
     if (!currentUser) {
       setActiveModal('auth');
+      return;
+    }
+    if (isReferralInactive) {
+      showToast('Account Inactive: Only Tenant-approved referrals can hire or apply. You can still browse.', 'error');
       return;
     }
     if (!hiringSeekerTarget || !hireMessage.trim()) return;
@@ -1909,6 +2911,10 @@ export default function App() {
   const handleApplyGig = async (gig: GigPost) => {
     if (!currentUser) {
       setActiveModal('auth');
+      return;
+    }
+    if (isReferralInactive) {
+      showToast('Account Inactive: Only Tenant-approved referrals can apply. You can scroll and browse freely.', 'error');
       return;
     }
     if (gig.userId === currentUser.uid) {
@@ -2023,32 +3029,185 @@ export default function App() {
   };
 
   const handleApproveReferral = async (targetId: string) => {
-    setTenantReferrals(prev => prev.map(r => r.id === targetId ? { ...r, status: 'approved' } : r));
-    if (selectedReferralDetail?.id === targetId) {
-      setSelectedReferralDetail(prev => prev ? { ...prev, status: 'approved' } : null);
+    if (!isMainAdmin) {
+      showToast('Only Main Admin (timegig2026@gmail.com) can approve referrals.', 'error');
+      return;
     }
-    showToast('Referral approved successfully.', 'success');
+    const targetRefItem = tenantReferrals.find(r => r.id === targetId) || (selectedReferralDetail?.id === targetId ? selectedReferralDetail : null);
+    const isUserSubPlan = Boolean(
+      targetRefItem?.chosenPlan === 'user_sub' ||
+      targetRefItem?.requestType === 'user_sub' ||
+      targetRefItem?.isUserSub
+    );
+    const grantsTenantAccess = !isUserSubPlan && Boolean(
+      targetRefItem?.chosenPlan === 'tenant_sub' ||
+      targetRefItem?.requestType === 'tenant_sub' ||
+      targetRefItem?.requestType === 'tenant_unlock' ||
+      targetRefItem?.requestType === 'main_tenant_join' ||
+      targetRefItem?.referredViaMainTenant
+    );
+    const now = Date.now();
+    const expiresAt = now + THIRTY_DAYS_MS;
+
+    setTenantReferrals(prev =>
+      prev.map(r =>
+        r.id === targetId
+          ? {
+              ...r,
+              status: 'approved',
+              isFrozen: false,
+              ...(grantsTenantAccess ? { tenantSubExpiresAt: expiresAt } : {}),
+              ...(isUserSubPlan ? { isUserSub: true, userSubExpiresAt: expiresAt } : {}),
+            }
+          : r
+      )
+    );
+    if (selectedReferralDetail?.id === targetId) {
+      setSelectedReferralDetail(prev =>
+        prev
+          ? {
+              ...prev,
+              status: 'approved',
+              isFrozen: false,
+              ...(grantsTenantAccess ? { tenantSubExpiresAt: expiresAt } : {}),
+              ...(isUserSubPlan ? { isUserSub: true, userSubExpiresAt: expiresAt } : {}),
+            }
+          : null
+      );
+    }
+    if (currentUser && targetRefItem?.applicantUid === currentUser.uid) {
+      setReferralApprovalStatus('approved');
+      if (grantsTenantAccess) {
+        setTenantVerificationStatus('approved');
+        setTenantSubExpiresAt(expiresAt);
+        setSelectedSubscriptionPlan('tenant_sub');
+      } else if (isUserSubPlan) {
+        setUserSubVerificationStatus('approved');
+        setUserSubExpiresAt(expiresAt);
+        setIsUserSubActive(true);
+        setSelectedSubscriptionPlan('user_sub');
+      }
+    }
+    showToast(
+      grantsTenantAccess
+        ? 'Approved! Tenant Sub unlocked with a 30-day countdown timer and User Sub hidden.'
+        : isUserSubPlan
+          ? 'Approved! User Sub activated with a 30-day countdown timer and Tenant Sub hidden.'
+          : 'Referral approved! User is now active and can apply in the app.',
+      'success'
+    );
     try {
-      await updateDoc(doc(db, 'tenantReferrals', targetId), { status: 'approved' });
+      await updateDoc(doc(db, 'tenantReferrals', targetId), {
+        status: 'approved',
+        isFrozen: false,
+        ...(grantsTenantAccess ? { tenantSubStartedAt: now, tenantSubExpiresAt: expiresAt } : {}),
+        ...(isUserSubPlan ? { isUserSub: true, userSubStartedAt: now, userSubExpiresAt: expiresAt } : {}),
+      });
+      if (targetRefItem?.applicantUid) {
+        await setDoc(
+          doc(db, 'users', targetRefItem.applicantUid),
+          {
+            referralApprovalStatus: 'approved',
+            ...(targetRefItem.referredViaMainTenant ? { referredViaMainTenant: true } : {}),
+            ...(targetRefItem.parentTenantUid ? { parentTenantUid: targetRefItem.parentTenantUid } : {}),
+            ...(grantsTenantAccess
+              ? {
+                  tenantVerificationStatus: 'approved',
+                  userSubVerificationStatus: 'none',
+                  selectedSubscriptionPlan: 'tenant_sub',
+                  accountMode: 'tenant_sub',
+                  tenantSubStartedAt: now,
+                  tenantSubExpiresAt: expiresAt,
+                  userSubExpiresAt: null,
+                }
+              : isUserSubPlan
+                ? {
+                    userSubVerificationStatus: 'approved',
+                    tenantVerificationStatus: 'none',
+                    selectedSubscriptionPlan: 'user_sub',
+                    accountMode: 'user_sub',
+                    userSubStartedAt: now,
+                    userSubExpiresAt: expiresAt,
+                    tenantSubExpiresAt: null,
+                  }
+                : {}),
+          },
+          { merge: true }
+        );
+      }
     } catch (err) {
       console.warn('Firestore update for referral:', err);
+      showToast('Permission error: Only Main Admin can approve referrals in Firestore.', 'error');
     }
   };
 
   const handleRejectReferral = async (targetId: string) => {
+    if (!isMainAdmin) {
+      showToast('Only Main Admin (timegig2026@gmail.com) can reject referrals.', 'error');
+      return;
+    }
+    const targetRefItem = tenantReferrals.find(r => r.id === targetId) || (selectedReferralDetail?.id === targetId ? selectedReferralDetail : null);
+    const isUserSubPlan = Boolean(
+      targetRefItem?.chosenPlan === 'user_sub' ||
+      targetRefItem?.requestType === 'user_sub' ||
+      targetRefItem?.isUserSub
+    );
+    const isTenantUnlock = !isUserSubPlan && Boolean(
+      targetRefItem?.chosenPlan === 'tenant_sub' ||
+      targetRefItem?.requestType === 'tenant_sub' ||
+      targetRefItem?.requestType === 'tenant_unlock' ||
+      targetRefItem?.requestType === 'main_tenant_join' ||
+      targetRefItem?.referredViaMainTenant
+    );
     setTenantReferrals(prev => prev.map(r => r.id === targetId ? { ...r, status: 'rejected' } : r));
     if (selectedReferralDetail?.id === targetId) {
       setSelectedReferralDetail(prev => prev ? { ...prev, status: 'rejected' } : null);
     }
-    showToast('Referral rejected.', 'info');
+    if (currentUser && targetRefItem?.applicantUid === currentUser.uid) {
+      if (isTenantUnlock) setTenantVerificationStatus('rejected');
+      else if (isUserSubPlan) setUserSubVerificationStatus('rejected');
+      else setReferralApprovalStatus('rejected');
+    }
+    showToast('Submission rejected. Referral remains inactive and can resubmit clear ID photos.', 'info');
     try {
       await updateDoc(doc(db, 'tenantReferrals', targetId), { status: 'rejected' });
+      if (targetRefItem?.applicantUid) {
+        await setDoc(
+          doc(db, 'users', targetRefItem.applicantUid),
+          isTenantUnlock
+            ? { tenantVerificationStatus: 'rejected', referralApprovalStatus: 'rejected' }
+            : isUserSubPlan
+              ? { userSubVerificationStatus: 'rejected', referralApprovalStatus: 'rejected' }
+              : { referralApprovalStatus: 'rejected' },
+          { merge: true }
+        );
+      }
+      if (targetRefItem?.parentTenantUid && !targetRefItem?.invitedViaUserSub) {
+        const parentUid = targetRefItem.parentTenantUid;
+        const siblings = tenantReferrals.filter(
+          (r) =>
+            r.id !== targetId &&
+            r.status !== 'rejected' &&
+            r.applicantUid !== parentUid &&
+            (r.parentTenantUid === parentUid || r.tenantId === `tenant_${parentUid}`)
+        );
+        const nextTenantCount = siblings.filter(isReferralTenantSub).length;
+        const nextUserSubCount = siblings.filter(isReferralUserSub).length;
+        await updateDoc(doc(db, 'users', parentUid), {
+          referralTenantCount: nextTenantCount,
+          referralUserSubCount: nextUserSubCount,
+        }).catch(() => {});
+      }
     } catch (err) {
       console.warn('Firestore update for referral:', err);
     }
   };
 
   const handleToggleFreezeReferral = async (targetId: string, currentFrozenState?: boolean) => {
+    if (!isMainAdmin) {
+      showToast('Only Main Admin (timegig2026@gmail.com) can freeze or unfreeze referrals.', 'error');
+      return;
+    }
     const newFrozenState = !currentFrozenState;
     setTenantReferrals(prev => prev.map(r => r.id === targetId ? { ...r, isFrozen: newFrozenState } : r));
     if (selectedReferralDetail?.id === targetId) {
@@ -2060,6 +3219,332 @@ export default function App() {
     } catch (err) {
       console.warn('Firestore update for referral freeze state:', err);
     }
+  };
+
+  const submitPlanVerification = async ({
+    targetPlan,
+    frontImage,
+    backImage,
+    singleSided,
+    phoneText,
+    locationText,
+    setBusy,
+    onSuccess,
+  }: {
+    targetPlan: 'tenant_sub' | 'user_sub';
+    frontImage: string | null;
+    backImage: string | null;
+    singleSided: boolean;
+    phoneText: string;
+    locationText: string;
+    setBusy: (val: boolean) => void;
+    onSuccess?: () => void;
+  }) => {
+    if (!currentUser) {
+      showToast('Please sign in first to submit your ID verification.', 'info');
+      setActiveModal('auth');
+      return;
+    }
+
+    const otherPlanLocked =
+      !isMainAdmin &&
+      selectedSubscriptionPlan !== 'none' &&
+      selectedSubscriptionPlan !== targetPlan &&
+      (selectedSubscriptionPlan === 'tenant_sub'
+        ? tenantVerificationStatus === 'pending' || tenantVerificationStatus === 'approved'
+        : userSubVerificationStatus === 'pending' || userSubVerificationStatus === 'approved');
+
+    if (otherPlanLocked) {
+      showToast(
+        `You can only choose one plan. ${selectedSubscriptionPlan === 'tenant_sub' ? 'Tenant Sub' : 'User Sub'} is already active or pending.`,
+        'error'
+      );
+      return;
+    }
+
+    if (!frontImage || (!singleSided && !backImage)) {
+      showToast(
+        singleSided
+          ? 'Please capture or upload the front photo of your ID document.'
+          : 'Please capture or upload both the Front and Back of your ID document.',
+        'error'
+      );
+      return;
+    }
+
+    setBusy(true);
+    const referralDocId = `referral_${currentUser.uid}`;
+    const todayStr = new Date().toISOString().split('T')[0];
+    const now = Date.now();
+    const isTenantChoice = targetPlan === 'tenant_sub';
+
+    try {
+      let capturedRefCode = pendingReferralCode.trim();
+      try {
+        capturedRefCode = capturedRefCode || localStorage.getItem('timegig_pending_ref_code') || '';
+      } catch {}
+
+      const [existingRefSnap, existingUserSnap] = await Promise.all([
+        getDoc(doc(db, 'tenantReferrals', referralDocId)).catch(() => null),
+        getDoc(doc(db, 'users', currentUser.uid)).catch(() => null),
+      ]);
+      const existingRefData = existingRefSnap?.exists() ? existingRefSnap.data() : undefined;
+      const existingUserData = existingUserSnap?.exists() ? existingUserSnap.data() : undefined;
+
+      const fallbackSourceCode =
+        capturedRefCode ||
+        myReferralSourceCode ||
+        (typeof existingRefData?.tenantId === 'string' ? existingRefData.tenantId : '') ||
+        (typeof existingUserData?.referralSourceCode === 'string' ? existingUserData.referralSourceCode : '');
+
+      const parsedRef = parseReferralCode(fallbackSourceCode);
+      const isViaMain = Boolean(
+        parsedRef.isMainTenantLink ||
+        myReferredViaMainTenant ||
+        existingRefData?.referredViaMainTenant ||
+        existingUserData?.referredViaMainTenant
+      );
+      const rawParentUid =
+        (parsedRef.parentUid && parsedRef.parentUid !== currentUser.uid ? parsedRef.parentUid : '') ||
+        (myParentTenantUid && myParentTenantUid !== currentUser.uid ? myParentTenantUid : '') ||
+        (typeof existingRefData?.parentTenantUid === 'string' && existingRefData.parentTenantUid !== currentUser.uid
+          ? existingRefData.parentTenantUid
+          : '') ||
+        (typeof existingUserData?.parentTenantUid === 'string' && existingUserData.parentTenantUid !== currentUser.uid
+          ? existingUserData.parentTenantUid
+          : '');
+      const safeParentUid = rawParentUid;
+      const isViaUserSubLink = Boolean(
+        parsedRef.isUserSubLink ||
+        myInvitedViaUserSub ||
+        existingRefData?.invitedViaUserSub ||
+        existingUserData?.invitedViaUserSub
+      );
+
+      let shouldIncrementTenantCount = false;
+      let shouldIncrementUserSubCount = false;
+      let shouldIncrementUserSubInviter = false;
+
+      if (safeParentUid && !isMainAdmin) {
+        const alreadyCountedSamePlan = Boolean(
+          existingRefData?.countedForParentUid === safeParentUid &&
+          existingRefData?.countedPlan === targetPlan &&
+          existingRefData?.status !== 'rejected'
+        );
+
+        if (!alreadyCountedSamePlan) {
+          if (isViaUserSubLink) {
+            shouldIncrementUserSubInviter = true;
+          } else {
+            const parentSnap = await getDoc(doc(db, 'users', safeParentUid)).catch(() => null);
+            const parentData = parentSnap?.exists() ? parentSnap.data() : undefined;
+            const parentIsCappedTenant = Boolean(
+              parentData?.referredViaMainTenant &&
+              parentData?.tenantVerificationStatus === 'approved'
+            );
+            if (parentIsCappedTenant) {
+              const usedTenantCount = typeof parentData?.referralTenantCount === 'number' ? parentData.referralTenantCount : 0;
+              const usedUserSubCount = typeof parentData?.referralUserSubCount === 'number' ? parentData.referralUserSubCount : 0;
+              if (isTenantChoice && usedTenantCount >= REFERRAL_TENANT_MAX_TENANTS) {
+                showToast(
+                  `Referral limit reached: This Tenant already has ${REFERRAL_TENANT_MAX_TENANTS}/${REFERRAL_TENANT_MAX_TENANTS} Tenant Sub signups.`,
+                  'error'
+                );
+                setBusy(false);
+                return;
+              }
+              if (!isTenantChoice && usedUserSubCount >= REFERRAL_TENANT_MAX_USER_SUBS) {
+                showToast(
+                  `Referral limit reached: This Tenant already has ${REFERRAL_TENANT_MAX_USER_SUBS}/${REFERRAL_TENANT_MAX_USER_SUBS} User Sub signups.`,
+                  'error'
+                );
+                setBusy(false);
+                return;
+              }
+            }
+            if (isTenantChoice) {
+              shouldIncrementTenantCount = true;
+            } else {
+              shouldIncrementUserSubCount = true;
+            }
+          }
+        }
+      }
+
+      const resolvedTenantId =
+        fallbackSourceCode ||
+        (isViaMain ? 'main_tenant' : safeParentUid ? `${isViaUserSubLink ? 'user' : 'tenant'}_${safeParentUid}` : '');
+
+      await setDoc(
+        doc(db, 'tenantReferrals', referralDocId),
+        {
+          applicantUid: currentUser.uid,
+          requestType: targetPlan,
+          chosenPlan: targetPlan,
+          idLayoutMode: singleSided ? 'front_only' : 'front_and_back',
+          isUserSub: !isTenantChoice,
+          referredViaMainTenant: isViaMain,
+          ...(safeParentUid ? { parentTenantUid: safeParentUid } : {}),
+          ...(isViaUserSubLink && safeParentUid ? { parentUserSubUid: safeParentUid, invitedViaUserSub: true } : {}),
+          ...(resolvedTenantId ? { tenantId: resolvedTenantId } : {}),
+          ...(safeParentUid ? { countedForParentUid: safeParentUid, countedPlan: targetPlan } : {}),
+          name: currentUser.displayName || 'Applicant',
+          email: currentUser.email || '',
+          phone: phoneText.trim() || 'Not provided',
+          location: locationText.trim() || seekerLocationName || 'Local Area',
+          photoURL: userFaceSelfie || currentUser.photoURL || '',
+          idFrontImage: frontImage,
+          idBackImage: singleSided ? '' : (backImage || ''),
+          networkTier: isTenantChoice
+            ? (isViaMain ? 'Tenant Sub (via Main Tenant Link)' : 'Tenant Sub (ID Verification)')
+            : (isViaMain ? 'User Sub (via Main Tenant Link)' : isViaUserSubLink ? 'User Sub (via User Sub Link)' : 'User Sub (ID Verification)'),
+          commissionEarned: '0.00',
+          status: 'pending',
+          isFrozen: false,
+          date: todayStr,
+          createdAtMs: now,
+          createdAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      await setDoc(
+        doc(db, 'users', currentUser.uid),
+        {
+          selectedSubscriptionPlan: targetPlan,
+          tenantReferralId: referralDocId,
+          ...(isViaMain ? { referredViaMainTenant: true } : {}),
+          ...(safeParentUid ? { parentTenantUid: safeParentUid } : {}),
+          ...(resolvedTenantId ? { referralSourceCode: resolvedTenantId } : {}),
+          ...(isViaUserSubLink ? { invitedViaUserSub: true } : {}),
+          ...(isTenantChoice
+            ? { tenantVerificationStatus: 'pending' }
+            : { userSubVerificationStatus: 'pending' }),
+        },
+        { merge: true }
+      );
+
+      if (safeParentUid) {
+        if (shouldIncrementTenantCount) {
+          await updateDoc(doc(db, 'users', safeParentUid), {
+            referralTenantCount: increment(1),
+          }).catch(() => {});
+        } else if (shouldIncrementUserSubCount) {
+          await updateDoc(doc(db, 'users', safeParentUid), {
+            referralUserSubCount: increment(1),
+          }).catch(() => {});
+        } else if (shouldIncrementUserSubInviter) {
+          await updateDoc(doc(db, 'users', safeParentUid), {
+            userSubInviteCount: increment(1),
+          }).catch(() => {});
+        }
+      }
+
+      if (isViaMain) setMyReferredViaMainTenant(true);
+      if (safeParentUid) setMyParentTenantUid(safeParentUid);
+      if (resolvedTenantId) setMyReferralSourceCode(resolvedTenantId);
+      if (isViaUserSubLink) setMyInvitedViaUserSub(true);
+
+      setSelectedSubscriptionPlan(targetPlan);
+      try {
+        localStorage.setItem('timegig_selected_plan', targetPlan);
+      } catch {}
+
+      if (isTenantChoice) {
+        setTenantVerificationStatus('pending');
+      } else {
+        setUserSubVerificationStatus('pending');
+      }
+
+      showToast(
+        isTenantChoice
+          ? 'ID submitted for Tenant Sub! Waiting for approval in Referrals.'
+          : 'ID submitted for User Sub! Waiting for approval in Referrals.',
+        'success'
+      );
+      if (onSuccess) onSuccess();
+    } catch (err) {
+      console.error('Error submitting plan ID verification:', err);
+      showToast('Failed to submit ID documents. Please try again.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitTenantVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitPlanVerification({
+      targetPlan: 'tenant_sub',
+      frontImage: tenantIdFrontImage,
+      backImage: tenantIdBackImage,
+      singleSided: tenantIdSingleSided,
+      phoneText: tenantVerifyPhone,
+      locationText: tenantVerifyLocation,
+      setBusy: setIsSubmittingTenantVerify,
+    });
+  };
+
+  const handleSubmitUserSubVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitPlanVerification({
+      targetPlan: 'user_sub',
+      frontImage: userSubIdFrontImage,
+      backImage: userSubIdBackImage,
+      singleSided: userSubIdSingleSided,
+      phoneText: userSubVerifyPhone,
+      locationText: userSubVerifyLocation,
+      setBusy: setIsSubmittingUserSubVerify,
+    });
+  };
+
+  const handleSubmitPlanModalVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!planChoiceDraft) return;
+    await submitPlanVerification({
+      targetPlan: planChoiceDraft,
+      frontImage: planIdFrontImage,
+      backImage: planIdBackImage,
+      singleSided: planIdSingleSided,
+      phoneText: planVerifyPhone,
+      locationText: planVerifyLocation,
+      setBusy: setIsSubmittingPlanVerify,
+      onSuccess: () => {
+        setShowPlanSelectionModal(false);
+        handleContinueAfterSelfie();
+      },
+    });
+  };
+
+  const handleDeactivateUserSub = async () => {
+    setIsUserSubActive(false);
+    setUserSubExpiresAt(null);
+    setUserSubVerificationStatus('none');
+    setSelectedSubscriptionPlan('none');
+    try {
+      localStorage.removeItem('timegig_user_sub_active');
+      localStorage.removeItem('timegig_user_sub_expires_at');
+      localStorage.removeItem('timegig_selected_plan');
+    } catch {}
+
+    if (currentUser) {
+      setDoc(
+        doc(db, 'users', currentUser.uid),
+        {
+          accountMode: 'standard',
+          selectedSubscriptionPlan: 'none',
+          userSubVerificationStatus: 'none',
+          userSubExpiresAt: null,
+        },
+        { merge: true }
+      ).catch(() => {});
+
+      if (!isMainAdmin) {
+        updateDoc(doc(db, 'tenantReferrals', `referral_${currentUser.uid}`), {
+          isUserSub: false,
+        }).catch(() => {});
+      }
+    }
+    showToast('Exited User Sub mode.', 'info');
   };
 
   const handleGoogleSignIn = async () => {
@@ -2196,6 +3681,9 @@ export default function App() {
           },
           { merge: true }
         );
+        updateDoc(doc(db, 'tenantReferrals', `referral_${currentUser.uid}`), {
+          photoURL: dataUrl,
+        }).catch(() => {});
       } catch (err: any) {
         if (err?.code === 'permission-denied') {
           showToast('Face selfie can only be updated once a month.', 'error');
@@ -2224,6 +3712,22 @@ export default function App() {
     setShowSelfieModal(false);
     setIsNewUserSelfiePrompt(false);
     showToast('Face selfie saved! It is now your live location (next update in 30 days).', 'success');
+
+    const isAdminUser = Boolean(
+      currentUser && currentUser.email?.toLowerCase() === MAIN_ADMIN_EMAIL
+    );
+    const hasLockedPlan =
+      selectedSubscriptionPlan !== 'none' ||
+      tenantVerificationStatus !== 'none' ||
+      userSubVerificationStatus !== 'none';
+
+    if (!isAdminUser && !hasLockedPlan) {
+      setPlanChoiceDraft(null);
+      setPlanChoiceStep('choose');
+      setShowPlanSelectionModal(true);
+      return;
+    }
+
     handleContinueAfterSelfie();
   };
 
@@ -2510,6 +4014,103 @@ export default function App() {
     }
   };
 
+  const isReferralUserSub = (r: (typeof tenantReferrals)[number]) =>
+    Boolean(r.isUserSub || r.chosenPlan === 'user_sub' || r.requestType === 'user_sub');
+
+  const isReferralTenantSub = (r: (typeof tenantReferrals)[number]) =>
+    !isReferralUserSub(r) &&
+    Boolean(
+      r.chosenPlan === 'tenant_sub' ||
+      r.requestType === 'tenant_sub' ||
+      r.requestType === 'tenant_unlock' ||
+      r.requestType === 'main_tenant_join' ||
+      r.referredViaMainTenant
+    );
+
+  const getReferralMetrics = (refItem: (typeof tenantReferrals)[number]) => {
+    const uid = refItem.applicantUid || '';
+    const isMainAdminCard = Boolean(
+      refItem.email && refItem.email.toLowerCase() === MAIN_ADMIN_EMAIL.toLowerCase()
+    );
+    const childReferrals = tenantReferrals.filter((child) => {
+      if (child.id === refItem.id) return false;
+      if (uid && child.applicantUid === uid) return false;
+      if (
+        uid &&
+        (child.parentTenantUid === uid ||
+          child.parentUserSubUid === uid ||
+          child.tenantId === `tenant_${uid}` ||
+          child.tenantId === `user_${uid}`)
+      ) {
+        return true;
+      }
+      if (isMainAdminCard && (child.referredViaMainTenant || child.tenantId === 'main_tenant')) {
+        return true;
+      }
+      return false;
+    });
+
+    const tenantSubChildren = childReferrals.filter(isReferralTenantSub);
+    const userSubChildren = childReferrals.filter(isReferralUserSub);
+    const activeOrPendingTenantSubSignups = tenantSubChildren.filter(
+      (c) => c.status !== 'rejected'
+    ).length;
+    const activeOrPendingUserSubSignups = userSubChildren.filter(
+      (c) => c.status !== 'rejected'
+    ).length;
+    const totalDirectInvites = childReferrals.filter((c) => c.status !== 'rejected').length;
+    const approvedTenantSubSignups = tenantSubChildren.filter(
+      (c) => c.status === 'approved' && !c.isFrozen
+    ).length;
+    const approvedUserSubSignups = userSubChildren.filter(
+      (c) => c.status === 'approved' && !c.isFrozen
+    ).length;
+
+    const isTenantApproved = refItem.status === 'approved' && !refItem.isFrozen;
+    const nowDate = new Date();
+    const monthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).getTime();
+
+    const approvedChildUids = new Set(
+      childReferrals
+        .filter((c) => c.status === 'approved' && !c.isFrozen && Boolean(c.applicantUid))
+        .map((c) => c.applicantUid!)
+    );
+
+    let monthlyTotalProfit = 0;
+    if (isTenantApproved) {
+      const storedCommission =
+        Number(String(refItem.commissionEarned || '0').replace(/[^0-9.-]/g, '')) || 0;
+
+      const networkGigShare = gigs.reduce((sum, g) => {
+        if (g.status !== 'completed') return sum;
+        const completedAt = g.acceptedAt || g.createdAtMs || 0;
+        if (completedAt < monthStartMs) return sum;
+        const workerUid = g.acceptedApplicant?.uid || '';
+        const ownerUid = g.userId || '';
+        const inNetwork =
+          (workerUid && approvedChildUids.has(workerUid)) ||
+          (ownerUid && approvedChildUids.has(ownerUid));
+        if (!inNetwork) return sum;
+        const budgetVal = Number(String(g.budget || '0').replace(/[^0-9.-]/g, '')) || 0;
+        return sum + budgetVal * 0.05;
+      }, 0);
+
+      monthlyTotalProfit = storedCommission + networkGigShare;
+    }
+
+    return {
+      tenantSubSignups: tenantSubChildren.length,
+      activeOrPendingTenantSubSignups,
+      approvedTenantSubSignups,
+      userSubSignups: userSubChildren.length,
+      activeOrPendingUserSubSignups,
+      approvedUserSubSignups,
+      totalDirectInvites,
+      isTenantApproved,
+      monthlyTotalProfit,
+    };
+  };
+
   return (
     <div className="fixed inset-0 w-full h-dvh overflow-hidden font-sans">
       {/* Map Container */}
@@ -2601,6 +4202,25 @@ export default function App() {
                     <span className="line-clamp-2">{item.display_name}</span>
                   </button>
                 ))}
+              </div>
+            )}
+
+            {/* Inactive Referral Status Indicator (Allows scrolling/browsing, notifies user applying is locked until Tenant approves) */}
+            {isReferralInactive && (
+              <div className="mt-2 px-3 py-1.5 rounded-xl bg-amber-950/90 backdrop-blur-md border border-amber-400/50 text-amber-100 text-[11px] font-semibold shadow-lg flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="truncate">
+                    Account Inactive • Pending Tenant Approval (Browse only)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal('referrals')}
+                  className="text-[10px] font-extrabold text-amber-300 hover:text-white underline shrink-0 cursor-pointer"
+                >
+                  Status
+                </button>
               </div>
             )}
           </div>
@@ -2775,60 +4395,315 @@ export default function App() {
         </div>
       )}
 
-      {/* Bottom Floating Bubbles for My Location & Zoom */}
+      {/* Bottom Floating Bubbles: Notification Bell on top of My Location & Zoom */}
+      {!showSplashScreen && (() => {
+        const latestGigNotifs = gigs
+          .filter((g) => g.status !== 'completed')
+          .map((gig) => ({
+            id: `gig_${gig.id}`,
+            kind: 'gig' as const,
+            title: gig.title || gig.workTrade,
+            subtitle: `${gig.workTrade} • ${formatWithCurrency(gig.budget, userCurrency)} • ${gig.locationName}`,
+            avatar: gig.ownerPhoto || (gig.userId ? usersById[gig.userId]?.photoURL : undefined),
+            timestamp: gig.createdAtMs || 0,
+            gig,
+          }));
+        const latestSeekerNotifs = seekers.map((seeker) => ({
+          id: `seeker_${seeker.uid}`,
+          kind: 'seeker' as const,
+          title: `${seeker.displayName} is Ready to Hire`,
+          subtitle: `${seeker.seekerTrade}${seeker.seekerRate ? ` • ${formatWithCurrency(seeker.seekerRate, userCurrency)}` : ''} • ${seeker.seekerLocationName}`,
+          avatar: seeker.faceSelfie || seeker.photoURL,
+          timestamp: seeker.seekerUpdatedAt || 0,
+          seeker,
+        }));
+        const latestItemNotifs = marketplaceItems.map((item) => ({
+          id: `item_${item.id}`,
+          kind: 'item' as const,
+          title: item.title,
+          subtitle: `${item.category} • ${formatWithCurrency(item.price, userCurrency)} • ${item.location}`,
+          avatar: item.image || item.sellerPhoto,
+          timestamp: item.createdAtMs || 0,
+          item,
+        }));
+
+        const allNotifications = [
+          ...latestGigNotifs,
+          ...latestSeekerNotifs,
+          ...latestItemNotifs,
+        ].sort((a, b) => b.timestamp - a.timestamp);
+
+        const filteredNotifications =
+          notifFilter === 'all'
+            ? allNotifications
+            : allNotifications.filter((n) => n.kind === notifFilter);
+
+        const unreadCount = allNotifications.filter(
+          (n) => n.timestamp > lastSeenNotifsAt
+        ).length;
+
+        const markNotificationsSeen = () => {
+          const now = Date.now();
+          setLastSeenNotifsAt(now);
+          try {
+            localStorage.setItem('timegig_last_seen_notifs_at', String(now));
+          } catch {}
+        };
+
+        return (
+          <>
+            <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 sm:right-6 z-[1100] flex flex-col items-center gap-2.5">
+              {/* Notification Bell Bubble directly on top of My Location */}
+              <div className="relative w-11 h-11">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playFeatureClickSound();
+                    const next = !showMapNotifications;
+                    setShowMapNotifications(next);
+                    if (next) markNotificationsSeen();
+                  }}
+                  aria-label="Notifications"
+                  className={`w-full h-full rounded-full shadow-xl border border-slate-200/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer group ${
+                    showMapNotifications
+                      ? 'bg-amber-500 text-white'
+                      : 'bg-white hover:bg-slate-50 text-slate-700'
+                  }`}
+                  title="Latest Gig Posts, Seekers & Items"
+                >
+                  <Bell className={`w-5 h-5 ${showMapNotifications ? 'text-white' : 'text-amber-500'} group-hover:scale-110 transition-transform`} />
+                </button>
+                {unreadCount > 0 && (
+                  <span className="pointer-events-none absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-black border-2 border-white flex items-center justify-center shadow-md">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </div>
+
+              {/* Recenter / My Location Bubble */}
+              <button
+                onClick={() => {
+                  playFeatureClickSound();
+                  handleRecenter();
+                }}
+                className="w-11 h-11 rounded-full bg-white hover:bg-slate-50 text-slate-700 shadow-xl border border-slate-200/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer group"
+                title="Smoothly return to my location"
+              >
+                <Navigation className="w-5 h-5 text-blue-600 fill-blue-100 group-hover:scale-110 transition-transform" />
+              </button>
+
+              {/* Satellite Toggle Bubble */}
+              <button
+                onClick={() => {
+                  playFeatureClickSound();
+                  setIsSatellite(!isSatellite);
+                }}
+                className={`w-11 h-11 rounded-full shadow-xl border border-slate-200/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer ${
+                  isSatellite ? 'bg-blue-600 text-white' : 'bg-white hover:bg-slate-50 text-slate-700'
+                }`}
+                title={isSatellite ? 'Switch to Standard Map' : 'Switch to Satellite View'}
+              >
+                <Layers className="w-5 h-5" />
+              </button>
+
+              {/* Separate Zoom In Bubble */}
+              <button
+                onClick={() => {
+                  playFeatureClickSound();
+                  handleZoomIn();
+                }}
+                className="w-11 h-11 rounded-full bg-white hover:bg-slate-50 text-slate-700 shadow-xl border border-slate-200/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+                title="Zoom In"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+
+              {/* Separate Zoom Out Bubble */}
+              <button
+                onClick={() => {
+                  playFeatureClickSound();
+                  handleZoomOut();
+                }}
+                className="w-11 h-11 rounded-full bg-white hover:bg-slate-50 text-slate-700 shadow-xl border border-slate-200/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+                title="Zoom Out"
+              >
+                <Minus className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Notification Drawer / Popover Panel */}
+            {showMapNotifications && (
+              <div
+                onClick={() => setShowMapNotifications(false)}
+                className="fixed inset-0 bg-black/30 backdrop-blur-[1px] z-[1240] flex items-end sm:items-center justify-center sm:justify-end p-3 sm:p-6"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-[390px] max-h-[75vh] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200"
+                >
+                  <div className="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center">
+                        <Bell className="w-4 h-4" />
+                      </div>
+                      <div className="flex flex-col">
+                        <h3 className="text-sm font-extrabold leading-tight">Notifications</h3>
+                        <span className="text-[10px] text-slate-300">
+                          Latest Gigs, Seekers &amp; Marketplace Items
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowMapNotifications(false)}
+                      className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer shrink-0"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  {/* Filter Tabs */}
+                  <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto shrink-0">
+                    {([
+                      { key: 'all', label: `All (${allNotifications.length})` },
+                      { key: 'gig', label: `Gigs (${latestGigNotifs.length})` },
+                      { key: 'seeker', label: `Seekers (${latestSeekerNotifs.length})` },
+                      { key: 'item', label: `Items (${latestItemNotifs.length})` },
+                    ] as const).map((tab) => (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => {
+                          playFeatureClickSound();
+                          setNotifFilter(tab.key);
+                        }}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                          notifFilter === tab.key
+                            ? 'bg-slate-900 text-white shadow-xs'
+                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Notification Messages List */}
+                  <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+                    {filteredNotifications.length === 0 ? (
+                      <div className="py-12 px-6 text-center flex flex-col items-center gap-2 text-slate-400">
+                        <Bell className="w-8 h-8 text-slate-300" />
+                        <span className="text-xs font-bold text-slate-600">No notifications yet</span>
+                        <span className="text-[11px]">
+                          New gig posts, active seekers, and marketplace items will appear here live.
+                        </span>
+                      </div>
+                    ) : (
+                      filteredNotifications.slice(0, 30).map((notif) => (
+                        <button
+                          key={notif.id}
+                          type="button"
+                          onClick={() => {
+                            playFeatureClickSound();
+                            markNotificationsSeen();
+                            setShowMapNotifications(false);
+                            if (notif.kind === 'gig') {
+                              handleViewGigOnMap(notif.gig);
+                            } else if (notif.kind === 'seeker') {
+                              handleViewSeekerOnMap(notif.seeker);
+                            } else {
+                              setActiveModal('marketplace');
+                              setSelectedMarketItem(notif.item);
+                            }
+                          }}
+                          className="w-full text-left px-4 py-3 hover:bg-blue-50/70 transition-colors flex items-center gap-3 cursor-pointer group"
+                        >
+                          <div className="relative shrink-0">
+                            {notif.avatar ? (
+                              <img
+                                src={notif.avatar}
+                                alt={notif.title}
+                                referrerPolicy="no-referrer"
+                                className={`w-10 h-10 rounded-full object-cover border-2 ${
+                                  notif.kind === 'gig'
+                                    ? 'border-emerald-500'
+                                    : notif.kind === 'seeker'
+                                      ? 'border-cyan-400'
+                                      : 'border-indigo-500'
+                                }`}
+                              />
+                            ) : (
+                              <div
+                                className={`w-10 h-10 rounded-full flex items-center justify-center text-white font-bold ${
+                                  notif.kind === 'gig'
+                                    ? 'bg-emerald-600'
+                                    : notif.kind === 'seeker'
+                                      ? 'bg-cyan-600'
+                                      : 'bg-indigo-600'
+                                }`}
+                              >
+                                {notif.kind === 'gig' ? (
+                                  <Briefcase className="w-4 h-4" />
+                                ) : notif.kind === 'seeker' ? (
+                                  <UserCheck className="w-4 h-4" />
+                                ) : (
+                                  <ShoppingBag className="w-4 h-4" />
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md ${
+                                  notif.kind === 'gig'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : notif.kind === 'seeker'
+                                      ? 'bg-cyan-50 text-cyan-700'
+                                      : 'bg-indigo-50 text-indigo-700'
+                                }`}
+                              >
+                                {notif.kind === 'gig' ? 'New Gig' : notif.kind === 'seeker' ? 'Seeker Live' : 'New Item'}
+                              </span>
+                              <span className="text-[10px] text-slate-400 font-medium shrink-0">
+                                {formatTimeAgo(notif.timestamp)}
+                              </span>
+                            </div>
+                            <span className="text-xs font-extrabold text-slate-900 truncate mt-0.5 group-hover:text-blue-700">
+                              {notif.title}
+                            </span>
+                            <span className="text-[11px] text-slate-500 truncate">
+                              {notif.subtitle}
+                            </span>
+                          </div>
+
+                          <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-blue-600 shrink-0" />
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        );
+      })()}
+
+      {/* Bottom Menu Bar with Compact Menu Icon */}
       {!showSplashScreen && (
-        <div className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-4 sm:right-6 z-[1100] flex flex-col gap-3">
-          {/* Recenter / My Location Bubble */}
-          <button
-            onClick={handleRecenter}
-            className="w-12 h-12 rounded-full bg-white hover:bg-slate-50 text-slate-700 shadow-xl border border-slate-200/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer group"
-            title="Smoothly return to my location"
-          >
-            <Navigation className="w-5 h-5 text-blue-600 fill-blue-100 group-hover:scale-110 transition-transform" />
-          </button>
-
-          {/* Satellite Toggle Bubble */}
-          <button
-            onClick={() => setIsSatellite(!isSatellite)}
-            className={`w-12 h-12 rounded-full shadow-xl border border-slate-200/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer ${
-              isSatellite ? 'bg-blue-600 text-white' : 'bg-white hover:bg-slate-50 text-slate-700'
-            }`}
-            title={isSatellite ? 'Switch to Standard Map' : 'Switch to Satellite View'}
-          >
-            <Layers className="w-5 h-5" />
-          </button>
-
-          {/* Separate Zoom In Bubble */}
-          <button
-            onClick={handleZoomIn}
-            className="w-12 h-12 rounded-full bg-white hover:bg-slate-50 text-slate-700 shadow-xl border border-slate-200/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
-            title="Zoom In"
-          >
-            <Plus className="w-5 h-5" />
-          </button>
-
-          {/* Separate Zoom Out Bubble */}
-          <button
-            onClick={handleZoomOut}
-            className="w-12 h-12 rounded-full bg-white hover:bg-slate-50 text-slate-700 shadow-xl border border-slate-200/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
-            title="Zoom Out"
-          >
-            <Minus className="w-5 h-5" />
-          </button>
-        </div>
-      )}
-
-      {/* Bottom Menu Bar with Only Menu Icon */}
-      {!showSplashScreen && (
-        <div className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[1150]">
+        <div className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[1150]">
           <button
             type="button"
-            onClick={() => setActiveModal('menu')}
+            onClick={() => {
+              playFeatureClickSound();
+              setActiveModal('menu');
+            }}
             aria-label="Open Menu"
-            className="w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-2xl ring-2 ring-white/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+            className="w-11 h-11 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-xl ring-2 ring-white/85 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
             title="Menu"
           >
-            <Menu className="w-7 h-7" />
+            <Menu className="w-5 h-5" />
           </button>
         </div>
       )}
@@ -3520,12 +5395,20 @@ export default function App() {
                                   setActiveModal('auth');
                                   return;
                                 }
+                                if (isReferralInactive) {
+                                  showToast('Account Inactive: Only Tenant-approved referrals can hire or apply. You can still scroll.', 'error');
+                                  return;
+                                }
                                 setHiringSeekerTarget(seeker);
                                 setHireMessage('');
                               }}
-                              className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer"
+                              className={`px-3 py-1.5 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer ${
+                                isReferralInactive
+                                  ? 'bg-amber-600 hover:bg-amber-700'
+                                  : 'bg-cyan-600 hover:bg-cyan-700'
+                              }`}
                             >
-                              Hire
+                              {isReferralInactive ? 'Inactive' : 'Hire'}
                             </button>
                           )}
                         </div>
@@ -3783,6 +5666,21 @@ export default function App() {
                   ) : (
                     <p className="text-xs text-slate-300">Browsing in Guest Mode</p>
                   )}
+                  {currentUser && (
+                    <span className={`mx-auto mt-1 px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
+                      isTenantUser
+                        ? 'bg-teal-500/20 text-teal-200 border-teal-400/50'
+                        : isReferralInactive
+                          ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+                          : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
+                    }`}>
+                      {isTenantUser
+                        ? 'Active Tenant'
+                        : isReferralInactive
+                          ? 'Inactive — Pending Tenant Approval'
+                          : 'Active Referral'}
+                    </span>
+                  )}
                 </div>
 
                 {/* Face Selfie Update / Monthly Lock Action */}
@@ -3807,6 +5705,101 @@ export default function App() {
                   </span>
                 </button>
               </div>
+
+              {/* 30-Day Active Plan Countdown Timer Card (User Sub OR Tenant Sub) */}
+              {((isUserSubApproved && userSubExpiresAt) || (isTenantSubApproved && tenantSubExpiresAt)) && (() => {
+                const isTenantPlanTimer = Boolean(isTenantSubApproved && tenantSubExpiresAt && !isUserSubApproved);
+                const activeExpAt = isTenantPlanTimer ? tenantSubExpiresAt! : userSubExpiresAt!;
+                const remainingMs = Math.max(0, activeExpAt - countdownNow);
+                const days = Math.floor(remainingMs / (1000 * 60 * 60 * 24));
+                const hours = Math.floor((remainingMs / (1000 * 60 * 60)) % 24);
+                const minutes = Math.floor((remainingMs / (1000 * 60)) % 60);
+                const seconds = Math.floor((remainingMs / 1000) % 60);
+                const progressPct = Math.max(0, Math.min(100, (remainingMs / THIRTY_DAYS_MS) * 100));
+                const progressWidthClass =
+                  progressPct >= 95 ? 'w-full' :
+                  progressPct >= 88 ? 'w-11/12' :
+                  progressPct >= 80 ? 'w-10/12' :
+                  progressPct >= 70 ? 'w-9/12' :
+                  progressPct >= 62 ? 'w-8/12' :
+                  progressPct >= 54 ? 'w-7/12' :
+                  progressPct >= 45 ? 'w-6/12' :
+                  progressPct >= 37 ? 'w-5/12' :
+                  progressPct >= 29 ? 'w-4/12' :
+                  progressPct >= 20 ? 'w-3/12' :
+                  progressPct >= 12 ? 'w-2/12' :
+                  progressPct > 0 ? 'w-1/12' : 'w-0';
+
+                return (
+                  <div className={`p-5 rounded-3xl text-white shadow-xl border flex flex-col gap-4 ${
+                    isTenantPlanTimer
+                      ? 'bg-gradient-to-br from-teal-950 via-slate-900 to-cyan-950 border-teal-500/40'
+                      : 'bg-gradient-to-br from-violet-950 via-indigo-950 to-slate-900 border-violet-500/40'
+                  }`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
+                          isTenantPlanTimer
+                            ? 'bg-teal-500/25 border-teal-400/40 text-teal-300'
+                            : 'bg-violet-500/25 border-violet-400/40 text-violet-300'
+                        }`}>
+                          <Clock className="w-5 h-5" />
+                        </div>
+                        <div className="flex flex-col">
+                          <span className={`text-[10px] font-black uppercase tracking-wider ${
+                            isTenantPlanTimer ? 'text-teal-300' : 'text-violet-300'
+                          }`}>
+                            {isTenantPlanTimer ? 'Tenant Sub Active' : 'User Sub Active'}
+                          </span>
+                          <h4 className="text-sm font-extrabold text-white">30-Day Countdown Timer</h4>
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 text-[10px] font-black uppercase tracking-wider">
+                        Active
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-2 text-center">
+                      <div className="p-2.5 rounded-2xl bg-white/10 border border-white/15 flex flex-col items-center">
+                        <span className="text-xl sm:text-2xl font-black text-white tabular-nums">{String(days).padStart(2, '0')}</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">Days</span>
+                      </div>
+                      <div className="p-2.5 rounded-2xl bg-white/10 border border-white/15 flex flex-col items-center">
+                        <span className="text-xl sm:text-2xl font-black text-white tabular-nums">{String(hours).padStart(2, '0')}</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">Hours</span>
+                      </div>
+                      <div className="p-2.5 rounded-2xl bg-white/10 border border-white/15 flex flex-col items-center">
+                        <span className="text-xl sm:text-2xl font-black text-white tabular-nums">{String(minutes).padStart(2, '0')}</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">Mins</span>
+                      </div>
+                      <div className="p-2.5 rounded-2xl bg-white/10 border border-white/15 flex flex-col items-center">
+                        <span className="text-xl sm:text-2xl font-black text-cyan-300 tabular-nums">{String(seconds).padStart(2, '0')}</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">Secs</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${progressWidthClass} ${
+                            isTenantPlanTimer
+                              ? 'bg-gradient-to-r from-teal-400 via-emerald-400 to-cyan-300'
+                              : 'bg-gradient-to-r from-violet-400 via-fuchsia-400 to-cyan-300'
+                          }`}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-300">
+                        <span>
+                          Expires {new Date(activeExpAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-400">
+                          {isTenantPlanTimer ? 'Single Plan: Tenant Sub' : 'Single Plan: User Sub'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Profile Stats */}
               <div className="grid grid-cols-3 gap-3">
@@ -3916,9 +5909,22 @@ export default function App() {
         );
       })()}
 
-      {/* Full-Screen Referrals Feature View (Shows only search bar and referrals) */}
+      {/* Full-Screen Referrals Feature View */}
       {activeModal === 'referrals' && (() => {
-        const filteredReferrals = tenantReferrals.filter(ref => {
+        const typeFilteredReferrals = tenantReferrals.filter((ref) => {
+          if (referralsTypeFilter === 'user_sub') {
+            return isReferralUserSub(ref);
+          }
+          if (referralsTypeFilter === 'tenants') {
+            return isReferralTenantSub(ref);
+          }
+          if (referralsTypeFilter === 'pending') {
+            return ref.status === 'pending';
+          }
+          return true;
+        });
+
+        const filteredReferrals = typeFilteredReferrals.filter((ref) => {
           if (!referralsSearchQuery.trim()) return true;
           const q = referralsSearchQuery.toLowerCase();
           return (
@@ -3931,11 +5937,27 @@ export default function App() {
           );
         });
 
+        const userSubCount = tenantReferrals.filter(isReferralUserSub).length;
+        const tenantJoinCount = tenantReferrals.filter(isReferralTenantSub).length;
+        const pendingCount = tenantReferrals.filter((r) => r.status === 'pending').length;
+        const currentMonthLabel = new Date().toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+        const referralsSummary = filteredReferrals.reduce(
+          (acc, item) => {
+            const metrics = getReferralMetrics(item);
+            return {
+              tenantSignups: acc.tenantSignups + metrics.tenantSubSignups,
+              userSubSignups: acc.userSubSignups + metrics.userSubSignups,
+              monthlyProfit: acc.monthlyProfit + (metrics.isTenantApproved ? metrics.monthlyTotalProfit : 0),
+            };
+          },
+          { tenantSignups: 0, userSubSignups: 0, monthlyProfit: 0 }
+        );
+
         return (
           <div className="fixed inset-0 bg-slate-50 z-[1200] flex flex-col overflow-y-auto animate-in fade-in duration-200">
             <FloatingToolsWallpaper seedKey="referrals" count={28} fixed />
             {/* Sticky Top Bar with Search Bar at the Very Top */}
-            <div className="sticky top-0 bg-white/90 backdrop-blur-md px-4 sm:px-6 py-3.5 border-b border-slate-100 flex flex-col gap-3 z-10 shadow-xs shrink-0">
+            <div className="sticky top-0 bg-white/95 backdrop-blur-md px-4 sm:px-6 py-3.5 border-b border-slate-200 flex flex-col gap-3 z-10 shadow-xs shrink-0">
               <div className="w-full max-w-3xl mx-auto relative flex items-center">
                 <Search className="absolute left-3.5 w-4 h-4 text-slate-400" />
                 <input
@@ -3949,32 +5971,102 @@ export default function App() {
 
               <div className="max-w-7xl mx-auto w-full flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3 shrink-0">
-                  <button 
+                  <button
                     onClick={() => setActiveModal('menu')}
                     className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs"
                     title="Back to Menu"
                   >
                     <ArrowLeft className="w-5 h-5" />
                   </button>
-                  <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-                    <UserPlus className="w-6 h-6 text-purple-600" />
-                    <span>Referrals</span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 text-xs font-black">
-                      {filteredReferrals.length}
-                    </span>
-                  </h2>
+                  <div className="flex flex-col">
+                    <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 flex items-center gap-2">
+                      <UserPlus className="w-5 h-5 text-purple-600" />
+                      <span>Referrals</span>
+                      <span className="text-xs font-extrabold text-purple-700 tabular-nums">
+                        ({filteredReferrals.length})
+                      </span>
+                    </h2>
+                    {isMainAdmin && (
+                      <span className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
+                        <Crown className="w-3 h-3" />
+                        <span>Main Admin Approval Controls ({MAIN_ADMIN_EMAIL})</span>
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                <button 
+                <button
                   onClick={() => setActiveModal('none')}
                   className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all active:scale-95 cursor-pointer shadow-xs shrink-0"
                 >
                   Back to Map
                 </button>
               </div>
+
+              {/* Filter Tabs */}
+              <div className="max-w-4xl mx-auto w-full flex items-center gap-2 overflow-x-auto pb-0.5">
+                {[
+                  { key: 'all', label: `All (${tenantReferrals.length})` },
+                  { key: 'user_sub', label: `User Sub (${userSubCount})` },
+                  { key: 'tenants', label: `Tenants (${tenantJoinCount})` },
+                  { key: 'pending', label: `Pending (${pendingCount})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setReferralsTypeFilter(tab.key as 'all' | 'user_sub' | 'tenants' | 'pending')}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer min-h-[36px] ${
+                      referralsTypeFilter === tab.key
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="relative z-[1] max-w-4xl mx-auto w-full p-4 sm:p-6 flex flex-col gap-4">
+              {!isMainAdmin && (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-center gap-3 text-xs text-amber-900 shadow-xs">
+                  <Lock className="w-5 h-5 text-amber-600 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-extrabold">Main Admin Approval Controls</span>
+                    <span className="text-[11px] text-amber-800">
+                      Only Main Admin ({MAIN_ADMIN_EMAIL}) can approve, reject, or freeze referrals.
+                      {isReferralInactive ? ' Your referral is currently inactive until Main Admin approves you — you can browse freely, but cannot apply yet.' : ''}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Referrals Network & Monthly Profit Summary */}
+              {filteredReferrals.length > 0 && (
+                <div className="grid grid-cols-3 divide-x divide-slate-200 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                  <div className="p-3 sm:p-4 flex flex-col gap-0.5">
+                    <span className="text-[11px] font-bold text-slate-500">Tenant Signups</span>
+                    <span className="text-base sm:text-lg font-black text-teal-700 tabular-nums">
+                      {referralsSummary.tenantSignups}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-medium">Referred Tenant Subs</span>
+                  </div>
+                  <div className="p-3 sm:p-4 flex flex-col gap-0.5">
+                    <span className="text-[11px] font-bold text-slate-500">User Sub Signups</span>
+                    <span className="text-base sm:text-lg font-black text-violet-700 tabular-nums">
+                      {referralsSummary.userSubSignups}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-medium">Referred User Subs</span>
+                  </div>
+                  <div className="p-3 sm:p-4 flex flex-col gap-0.5">
+                    <span className="text-[11px] font-bold text-slate-500 truncate">{currentMonthLabel} Profit</span>
+                    <span className="text-base sm:text-lg font-black text-emerald-700 tabular-nums truncate">
+                      {formatWithCurrency(referralsSummary.monthlyProfit.toFixed(2), userCurrency)}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-medium">Approved referrals</span>
+                  </div>
+                </div>
+              )}
 
               {/* Referrals List */}
               {filteredReferrals.length === 0 ? (
@@ -3984,201 +6076,616 @@ export default function App() {
                   </div>
                   <h4 className="text-base font-bold text-slate-700">No referrals found</h4>
                   <p className="text-xs text-slate-400 max-w-sm">
-                    {referralsSearchQuery.trim()
-                      ? 'Try clearing your search query to see all referrals.'
-                      : 'No referral accounts registered yet. Real applicants and network members will appear here.'}
+                    {referralsSearchQuery.trim() || referralsTypeFilter !== 'all'
+                      ? 'Try clearing your search or switching filter tabs to see all referrals.'
+                      : 'No referral accounts registered yet. Real applicants, Tenant link signups, and User Sub members will appear here.'}
                   </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pb-12">
-                  {filteredReferrals.map((refItem) => (
-                    <div 
-                      key={refItem.id}
-                      onClick={() => setSelectedReferralDetail(refItem)}
-                      className={`p-4 rounded-2xl bg-white border shadow-sm hover:shadow-md transition-all flex flex-col gap-3 cursor-pointer ${
-                        refItem.isFrozen ? 'border-red-300 bg-red-50/30' : 'border-slate-200 hover:border-purple-300'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          {refItem.photoURL ? (
-                            <img
-                              src={refItem.photoURL}
-                              alt={refItem.name}
-                              className="w-12 h-12 rounded-full object-cover border-2 border-purple-500 shadow-sm shrink-0"
-                            />
-                          ) : (
-                            <div className="w-12 h-12 rounded-full bg-purple-100 text-purple-600 border-2 border-purple-300 flex items-center justify-center font-bold text-sm shrink-0">
-                              {refItem.name.charAt(0)}
-                            </div>
-                          )}
-                          <div className="flex flex-col min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-extrabold text-slate-900 truncate">{refItem.name}</span>
-                              {refItem.isFrozen && (
-                                <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-black uppercase tracking-wider">
-                                  Frozen
+                  {filteredReferrals.map((refItem) => {
+                    const isTenantCandidate = isReferralTenantSub(refItem);
+                    const isUserSubMember = isReferralUserSub(refItem);
+                    const isMainAdminRow = Boolean(
+                      refItem.email && refItem.email.toLowerCase() === MAIN_ADMIN_EMAIL.toLowerCase()
+                    );
+                    const isCappedTenantCard = Boolean(
+                      !isMainAdminRow && refItem.referredViaMainTenant && isTenantCandidate
+                    );
+                    const refMetrics = getReferralMetrics(refItem);
+                    const storedInviteCount = refItem.applicantUid
+                      ? usersReferralMetaById[refItem.applicantUid]?.userSubInviteCount || 0
+                      : 0;
+                    const effectiveUserSubInvites = Math.max(refMetrics.totalDirectInvites, storedInviteCount);
+
+                    return (
+                      <div
+                        key={refItem.id}
+                        onClick={() => setSelectedReferralDetail(refItem)}
+                        className={`p-4 rounded-2xl bg-white border shadow-sm hover:shadow-md transition-all flex flex-col gap-3 cursor-pointer ${
+                          refItem.isFrozen ? 'border-red-300 bg-red-50/30' : 'border-slate-200 hover:border-purple-300'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {refItem.photoURL ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setFullScreenDocViewer({
+                                    label: `${refItem.name} — Face Selfie`,
+                                    src: refItem.photoURL!,
+                                  });
+                                }}
+                                title="View face selfie full screen"
+                                className="relative group shrink-0 cursor-pointer rounded-full focus:outline-none"
+                              >
+                                <img
+                                  src={refItem.photoURL}
+                                  alt={refItem.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-12 h-12 rounded-full object-cover border-2 border-purple-500 group-hover:border-cyan-500 shadow-sm transition-colors"
+                                />
+                                <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-slate-900/85 text-white flex items-center justify-center border border-white shadow-xs">
+                                  <Maximize2 className="w-2.5 h-2.5" />
                                 </span>
-                              )}
+                              </button>
+                            ) : (
+                              <div className="w-12 h-12 rounded-full bg-purple-100 text-purple-600 border-2 border-purple-300 flex items-center justify-center font-bold text-sm shrink-0">
+                                {refItem.name.charAt(0)}
+                              </div>
+                            )}
+                            <div className="flex flex-col min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-extrabold text-slate-900 truncate">{refItem.name}</span>
+                                {refItem.isFrozen && (
+                                  <span className="px-2 py-0.5 rounded-md bg-red-600 text-white text-[9px] font-black uppercase tracking-wider">
+                                    Frozen
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-xs text-slate-500 truncate">{refItem.email}</span>
+                              <span className="text-[11px] text-slate-400 truncate flex items-center gap-1 mt-0.5">
+                                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                                <span>{refItem.location}</span>
+                              </span>
                             </div>
-                            <span className="text-xs text-slate-500 truncate">{refItem.email}</span>
-                            <span className="text-[11px] text-slate-400 truncate flex items-center gap-1 mt-0.5">
-                              <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                              <span>{refItem.location}</span>
+                          </div>
+
+                          <span className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
+                            refItem.status === 'approved'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : refItem.status === 'rejected'
+                              ? 'bg-red-50 text-red-700 border border-red-200'
+                              : 'bg-amber-50 text-amber-700 border border-amber-200'
+                          }`}>
+                            {refItem.status === 'approved' ? 'active' : refItem.status === 'rejected' ? 'rejected' : 'inactive'}
+                          </span>
+                        </div>
+
+                        {/* Referral Sub Signups & Monthly Total Profit (if Tenant Approved) */}
+                        <div className="grid grid-cols-3 divide-x divide-slate-200/80 rounded-xl bg-slate-50 border border-slate-200/80 text-center">
+                          <div className="px-2 py-2 flex flex-col gap-0.5">
+                            <span className="text-[10px] font-semibold text-slate-500">Tenant Signups</span>
+                            <span className="text-sm font-black text-teal-700 tabular-nums">
+                              {isCappedTenantCard
+                                ? `${refMetrics.activeOrPendingTenantSubSignups} / ${REFERRAL_TENANT_MAX_TENANTS}`
+                                : refMetrics.tenantSubSignups}
                             </span>
+                            {refMetrics.approvedTenantSubSignups > 0 && (
+                              <span className="text-[9px] font-semibold text-emerald-700 tabular-nums">
+                                {refMetrics.approvedTenantSubSignups} approved
+                              </span>
+                            )}
+                          </div>
+                          <div className="px-2 py-2 flex flex-col gap-0.5">
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              {isUserSubMember ? 'User Invites' : 'User Signups'}
+                            </span>
+                            <span className="text-sm font-black text-violet-700 tabular-nums">
+                              {isCappedTenantCard
+                                ? `${refMetrics.activeOrPendingUserSubSignups} / ${REFERRAL_TENANT_MAX_USER_SUBS}`
+                                : isUserSubMember
+                                  ? effectiveUserSubInvites
+                                  : refMetrics.userSubSignups}
+                            </span>
+                            {isUserSubMember && refItem.referredViaMainTenant ? (
+                              <span className="text-[9px] font-semibold text-violet-700">
+                                Unlimited
+                              </span>
+                            ) : refMetrics.approvedUserSubSignups > 0 ? (
+                              <span className="text-[9px] font-semibold text-emerald-700 tabular-nums">
+                                {refMetrics.approvedUserSubSignups} approved
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="px-2 py-2 flex flex-col gap-0.5">
+                            <span className="text-[10px] font-semibold text-slate-500">Monthly Profit</span>
+                            {refMetrics.isTenantApproved ? (
+                              <>
+                                <span className="text-sm font-black text-emerald-700 tabular-nums truncate">
+                                  {formatWithCurrency(refMetrics.monthlyTotalProfit.toFixed(2), userCurrency)}
+                                </span>
+                                <span className="text-[9px] font-semibold text-slate-500 truncate">
+                                  {currentMonthLabel}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="text-xs font-extrabold text-amber-700 tabular-nums">
+                                  {refItem.isFrozen ? 'Frozen' : 'Locked'}
+                                </span>
+                                <span className="text-[9px] font-semibold text-slate-400 truncate">
+                                  {refItem.isFrozen ? 'Account paused' : 'Needs approval'}
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
 
-                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
-                          refItem.status === 'approved' 
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                            : refItem.status === 'rejected'
-                            ? 'bg-red-50 text-red-700 border border-red-200'
-                            : 'bg-amber-50 text-amber-700 border border-amber-200'
-                        }`}>
-                          {refItem.status}
-                        </span>
+                        <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-100 gap-2">
+                          <span className="truncate font-semibold text-slate-600">
+                            {isUserSubMember && refItem.referredViaMainTenant
+                              ? 'User Sub (Main Tenant Link · Unlimited)'
+                              : isUserSubMember
+                                ? 'User Sub'
+                                : refItem.networkTier}
+                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {isUserSubMember && (
+                              <span className="text-[10px] font-extrabold text-violet-700 flex items-center gap-1">
+                                <ShieldCheck className="w-3 h-3" />
+                                <span>User Sub</span>
+                              </span>
+                            )}
+                            {(refItem.idFrontImage || refItem.idBackImage) && (
+                              <span className="text-[10px] font-bold text-teal-700 flex items-center gap-1">
+                                <FileCheck2 className="w-3 h-3" />
+                                <span>ID Docs</span>
+                              </span>
+                            )}
+                            <span className="tabular-nums">{refItem.date}</span>
+                          </div>
+                        </div>
+
+                        {/* Action buttons on card (Main Admin Only for Approve/Reject/Freeze) */}
+                        <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                          {isMainAdmin ? (
+                            <>
+                              {refItem.status !== 'approved' && (
+                                <button
+                                  onClick={() => handleApproveReferral(refItem.id)}
+                                  className="flex-1 min-h-[38px] py-1.5 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer shadow-xs"
+                                >
+                                  {isTenantCandidate ? 'Approve Tenant' : 'Approve'}
+                                </button>
+                              )}
+                              {refItem.status === 'pending' && (
+                                <button
+                                  onClick={() => handleRejectReferral(refItem.id)}
+                                  className="flex-1 min-h-[38px] py-1.5 px-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer shadow-xs"
+                                >
+                                  Reject
+                                </button>
+                              )}
+                              <button
+                                onClick={() => handleToggleFreezeReferral(refItem.id, refItem.isFrozen)}
+                                className={`flex-1 min-h-[38px] py-1.5 px-2 rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs ${
+                                  refItem.isFrozen
+                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                    : 'bg-slate-800 hover:bg-slate-900 text-white'
+                                }`}
+                                title={refItem.isFrozen ? 'Unfreeze referral account' : 'Freeze referral account'}
+                              >
+                                {refItem.isFrozen ? 'Unfreeze' : 'Freeze'}
+                              </button>
+                            </>
+                          ) : (
+                            <span className="flex-1 min-h-[38px] py-1.5 px-2.5 rounded-xl bg-slate-100 text-slate-500 text-[11px] font-bold text-center flex items-center justify-center gap-1">
+                              <Lock className="w-3 h-3" />
+                              <span>Main Admin Only</span>
+                            </span>
+                          )}
+
+                          <button
+                            onClick={() => setSelectedReferralDetail(refItem)}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-xs font-bold transition-colors cursor-pointer"
+                          >
+                            {refItem.idFrontImage || refItem.idBackImage ? 'Inspect ID' : 'Details'}
+                          </button>
+                        </div>
                       </div>
-
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-100">
-                        <span>{refItem.networkTier}</span>
-                        <span>Applied: {refItem.date}</span>
-                      </div>
-
-                      {/* Action buttons on card */}
-                      <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
-                        {refItem.status === 'pending' && (
-                          <>
-                            <button
-                              onClick={() => handleApproveReferral(refItem.id)}
-                              className="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer shadow-xs"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              onClick={() => handleRejectReferral(refItem.id)}
-                              className="flex-1 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer shadow-xs"
-                            >
-                              Reject
-                            </button>
-                          </>
-                        )}
-
-                        <button
-                          onClick={() => handleToggleFreezeReferral(refItem.id, refItem.isFrozen)}
-                          className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs ${
-                            refItem.isFrozen
-                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                              : 'bg-slate-800 hover:bg-slate-900 text-white'
-                          }`}
-                          title={refItem.isFrozen ? 'Unfreeze referral account' : 'Freeze referral account'}
-                        >
-                          {refItem.isFrozen ? 'Unfreeze Account' : 'Freeze Account'}
-                        </button>
-
-                        <button
-                          onClick={() => setSelectedReferralDetail(refItem)}
-                          className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
-                        >
-                          Details
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
 
-            {/* Referral Detail Modal */}
+            {/* Full-Screen Referral & ID Document Review View */}
             {selectedReferralDetail && (
-              <div 
-                onClick={() => setSelectedReferralDetail(null)}
-                className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[1300] flex items-center justify-center p-4"
-              >
-                <div 
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 border border-slate-100 flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-200"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-base font-extrabold text-slate-900">Referral Profile</h3>
-                    <button
-                      onClick={() => setSelectedReferralDetail(null)}
-                      className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
-                    >
-                      Close
-                    </button>
-                  </div>
+              <div className="fixed inset-0 bg-slate-50 z-[1300] flex flex-col overflow-y-auto animate-in fade-in duration-200">
+                <FloatingToolsWallpaper seedKey={`ref_detail_${selectedReferralDetail.id}`} count={24} fixed />
 
-                  <div className="flex flex-col items-center gap-3 py-2">
-                    {selectedReferralDetail.photoURL ? (
-                      <img
-                        src={selectedReferralDetail.photoURL}
-                        alt={selectedReferralDetail.name}
-                        className="w-24 h-24 rounded-full object-cover border-4 border-purple-500 shadow-md"
-                      />
-                    ) : (
-                      <div className="w-24 h-24 rounded-full bg-purple-100 text-purple-600 border-4 border-purple-300 flex items-center justify-center font-bold text-2xl">
-                        {selectedReferralDetail.name.charAt(0)}
-                      </div>
-                    )}
-                    <div className="text-center">
-                      <h4 className="text-lg font-extrabold text-slate-900">{selectedReferralDetail.name}</h4>
-                      <p className="text-xs text-slate-500">{selectedReferralDetail.email}</p>
-                      <p className="text-xs text-slate-500">{selectedReferralDetail.phone}</p>
-                      <span className="inline-block mt-1.5 px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 text-[10px] font-bold uppercase border border-purple-200">
+                {/* Sticky Full-Screen Header */}
+                <div className="sticky top-0 bg-white/95 backdrop-blur-md px-4 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3 z-10 shadow-xs shrink-0">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFullScreenDocViewer(null);
+                        setSelectedReferralDetail(null);
+                      }}
+                      className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-all active:scale-95 cursor-pointer shrink-0"
+                      title="Back to Referrals"
+                    >
+                      <ArrowLeft className="w-5 h-5" />
+                    </button>
+                    <div className="flex flex-col min-w-0">
+                      <h3 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
+                        {selectedReferralDetail.name}
+                      </h3>
+                      <span className="text-[11px] text-slate-500 truncate">
                         {selectedReferralDetail.networkTier} • Applied {selectedReferralDetail.date}
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-500">Location:</span>
-                      <span className="font-bold text-slate-800">{selectedReferralDetail.location}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-500">Application Status:</span>
-                      <span className="font-extrabold uppercase text-purple-700">{selectedReferralDetail.status}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-500">Account Health:</span>
-                      <span className={`font-extrabold ${selectedReferralDetail.isFrozen ? 'text-red-600' : 'text-emerald-600'}`}>
-                        {selectedReferralDetail.isFrozen ? 'Frozen (Locked)' : 'Active (Good Standing)'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-500">Commission Generated:</span>
-                      <span className="font-bold text-slate-800">{formatWithCurrency(selectedReferralDetail.commissionEarned, userCurrency)}</span>
-                    </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className={`px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider ${
+                      selectedReferralDetail.status === 'approved'
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : selectedReferralDetail.status === 'rejected'
+                        ? 'bg-red-100 text-red-800 border border-red-200'
+                        : 'bg-amber-100 text-amber-800 border border-amber-200'
+                    }`}>
+                      {selectedReferralDetail.status}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFullScreenDocViewer(null);
+                        setSelectedReferralDetail(null);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                    >
+                      Close
+                    </button>
                   </div>
+                </div>
 
-                  <div className="flex flex-col gap-2 pt-2">
-                    {selectedReferralDetail.status === 'pending' && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => handleApproveReferral(selectedReferralDetail.id)}
-                          className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors cursor-pointer shadow-xs"
-                        >
-                          Approve Referral
-                        </button>
-                        <button
-                          onClick={() => handleRejectReferral(selectedReferralDetail.id)}
-                          className="flex-1 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs transition-colors cursor-pointer shadow-xs"
-                        >
-                          Reject Referral
-                        </button>
+                {/* Full-Screen Body */}
+                <div className="relative z-[1] max-w-4xl mx-auto w-full p-4 sm:p-6 flex flex-col gap-5 pb-16">
+                  {/* Applicant Identity Card (Click Selfie to View Full Screen) */}
+                  <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center sm:items-start gap-4">
+                    {selectedReferralDetail.photoURL ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFullScreenDocViewer({
+                            label: `${selectedReferralDetail.name} — Face Selfie`,
+                            src: selectedReferralDetail.photoURL!,
+                          })
+                        }
+                        title="Tap to view face selfie full screen"
+                        className="group relative flex flex-col items-center gap-1.5 shrink-0 cursor-pointer"
+                      >
+                        <div className="relative">
+                          <img
+                            src={selectedReferralDetail.photoURL}
+                            alt={selectedReferralDetail.name}
+                            referrerPolicy="no-referrer"
+                            className="w-20 h-20 rounded-full object-cover border-4 border-purple-500 group-hover:border-cyan-500 shadow-md transition-colors"
+                          />
+                          <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-slate-900 text-white border-2 border-white flex items-center justify-center shadow-md">
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-bold text-purple-700 group-hover:text-cyan-700">
+                          Tap for Full Screen
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="w-20 h-20 rounded-full bg-purple-100 text-purple-600 border-4 border-purple-300 flex items-center justify-center font-bold text-2xl shrink-0">
+                        {selectedReferralDetail.name.charAt(0)}
                       </div>
                     )}
 
-                    <button
-                      onClick={() => handleToggleFreezeReferral(selectedReferralDetail.id, selectedReferralDetail.isFrozen)}
-                      className={`w-full py-2.5 rounded-xl font-bold text-xs transition-colors cursor-pointer text-white shadow-xs ${
-                        selectedReferralDetail.isFrozen ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
-                      }`}
-                    >
-                      {selectedReferralDetail.isFrozen ? 'Unfreeze Account' : 'Freeze Account'}
-                    </button>
+                    <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full text-xs">
+                      <div className="flex flex-col">
+                        <span className="text-slate-400 font-semibold text-[11px]">Full Name</span>
+                        <span className="font-extrabold text-slate-900 text-sm truncate">{selectedReferralDetail.name}</span>
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-slate-400 font-semibold text-[11px]">Email Address</span>
+                        <span className="font-bold text-slate-800 truncate">{selectedReferralDetail.email || 'Not provided'}</span>
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-slate-400 font-semibold text-[11px]">Chosen Plan</span>
+                        <span className="font-bold text-slate-800 truncate">
+                          {selectedReferralDetail.chosenPlan === 'user_sub' || selectedReferralDetail.requestType === 'user_sub' || selectedReferralDetail.isUserSub
+                            ? 'User Sub (30-Day Plan)'
+                            : selectedReferralDetail.chosenPlan === 'tenant_sub' ||
+                                selectedReferralDetail.requestType === 'tenant_sub' ||
+                                selectedReferralDetail.requestType === 'tenant_unlock' ||
+                                selectedReferralDetail.requestType === 'main_tenant_join' ||
+                                selectedReferralDetail.referredViaMainTenant
+                              ? 'Tenant Sub (30-Day Plan)'
+                              : 'Standard App Referral'}
+                        </span>
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-slate-400 font-semibold text-[11px]">Location &amp; Standing</span>
+                        <span className="font-bold text-slate-800 truncate">
+                          {selectedReferralDetail.location} ·{' '}
+                          <span className={selectedReferralDetail.isFrozen ? 'text-red-600' : 'text-emerald-600'}>
+                            {selectedReferralDetail.isFrozen ? 'Frozen' : 'Good Standing'}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
                   </div>
+
+                  {/* Referral Signups & Monthly Total Profit Breakdown */}
+                  {(() => {
+                    const detailMetrics = getReferralMetrics(selectedReferralDetail);
+                    const detailIsMainAdminRow = Boolean(
+                      selectedReferralDetail.email &&
+                      selectedReferralDetail.email.toLowerCase() === MAIN_ADMIN_EMAIL.toLowerCase()
+                    );
+                    const detailIsUserSub = isReferralUserSub(selectedReferralDetail);
+                    const detailIsCappedTenant = Boolean(
+                      !detailIsMainAdminRow &&
+                      selectedReferralDetail.referredViaMainTenant &&
+                      isReferralTenantSub(selectedReferralDetail)
+                    );
+                    const detailStoredInvites = selectedReferralDetail.applicantUid
+                      ? usersReferralMetaById[selectedReferralDetail.applicantUid]?.userSubInviteCount || 0
+                      : 0;
+                    const detailUserSubInvites = Math.max(detailMetrics.totalDirectInvites, detailStoredInvites);
+
+                    return (
+                      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm flex flex-col gap-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Coins className="w-5 h-5 text-emerald-600" />
+                            <h4 className="text-base font-extrabold text-slate-900">
+                              Referral Signups &amp; Monthly Profit
+                            </h4>
+                          </div>
+                          <span className="text-[11px] font-bold text-slate-500">
+                            {currentMonthLabel}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col gap-0.5">
+                            <span className="text-[11px] font-bold text-slate-500">Total Tenant Sub Signups</span>
+                            <span className="text-xl font-black text-teal-700 tabular-nums">
+                              {detailIsCappedTenant
+                                ? `${detailMetrics.activeOrPendingTenantSubSignups} / ${REFERRAL_TENANT_MAX_TENANTS}`
+                                : detailMetrics.tenantSubSignups}
+                            </span>
+                            <span className="text-[11px] text-slate-500 tabular-nums">
+                              {detailIsCappedTenant
+                                ? `${Math.max(0, REFERRAL_TENANT_MAX_TENANTS - detailMetrics.activeOrPendingTenantSubSignups)} slots remaining`
+                                : `${detailMetrics.approvedTenantSubSignups} approved active`}
+                            </span>
+                          </div>
+                          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col gap-0.5">
+                            <span className="text-[11px] font-bold text-slate-500">
+                              {detailIsUserSub ? 'Total User Sub Invites' : 'Total User Sub Signups'}
+                            </span>
+                            <span className="text-xl font-black text-violet-700 tabular-nums">
+                              {detailIsCappedTenant
+                                ? `${detailMetrics.activeOrPendingUserSubSignups} / ${REFERRAL_TENANT_MAX_USER_SUBS}`
+                                : detailIsUserSub
+                                  ? detailUserSubInvites
+                                  : detailMetrics.userSubSignups}
+                            </span>
+                            <span className="text-[11px] text-slate-500 tabular-nums">
+                              {detailIsCappedTenant
+                                ? `${Math.max(0, REFERRAL_TENANT_MAX_USER_SUBS - detailMetrics.activeOrPendingUserSubSignups)} slots remaining`
+                                : detailIsUserSub && selectedReferralDetail.referredViaMainTenant
+                                  ? 'Unlimited invites (Main Tenant Link)'
+                                  : `${detailMetrics.approvedUserSubSignups} approved active`}
+                            </span>
+                          </div>
+                          <div className={`p-3.5 rounded-2xl border flex flex-col gap-0.5 ${
+                            detailMetrics.isTenantApproved
+                              ? 'bg-emerald-50/70 border-emerald-200'
+                              : 'bg-amber-50/70 border-amber-200'
+                          }`}>
+                            <span className="text-[11px] font-bold text-slate-600">Monthly Total Profit</span>
+                            {detailMetrics.isTenantApproved ? (
+                              <>
+                                <span className="text-xl font-black text-emerald-700 tabular-nums">
+                                  {formatWithCurrency(detailMetrics.monthlyTotalProfit.toFixed(2), userCurrency)}
+                                </span>
+                                <span className="text-[11px] text-emerald-700 font-semibold">
+                                  Tenant Approved · 5% Network Share
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="text-base font-black text-amber-800 tabular-nums">
+                                  {formatWithCurrency('0.00', userCurrency)}
+                                </span>
+                                <span className="text-[11px] text-amber-800 font-semibold">
+                                  {selectedReferralDetail.isFrozen
+                                    ? 'Paused while account is frozen'
+                                    : 'Unlocks when referral is approved'}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Full-Screen ID Document Inspection Section */}
+                  <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm flex flex-col gap-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <CreditCard className="w-5 h-5 text-teal-600" />
+                        <h4 className="text-base font-extrabold text-slate-900">
+                          Submitted ID Documents ({selectedReferralDetail.idLayoutMode === 'front_only' && !selectedReferralDetail.idBackImage ? 'Front Only' : 'Front & Back'})
+                        </h4>
+                      </div>
+                      {(selectedReferralDetail.idFrontImage || selectedReferralDetail.idBackImage) && (
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          Tap any ID photo to zoom full screen
+                        </span>
+                      )}
+                    </div>
+
+                    {selectedReferralDetail.idFrontImage || selectedReferralDetail.idBackImage ? (
+                      <div className={`grid grid-cols-1 ${selectedReferralDetail.idLayoutMode === 'front_only' && !selectedReferralDetail.idBackImage ? '' : 'md:grid-cols-2'} gap-4`}>
+                        <div className="flex flex-col gap-2">
+                          <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+                            {selectedReferralDetail.idLayoutMode === 'front_only' ? 'Photo Page / Front of ID' : 'Front of ID'}
+                          </span>
+                          {selectedReferralDetail.idFrontImage ? (
+                            <button
+                              type="button"
+                              onClick={() => setFullScreenDocViewer({ label: `${selectedReferralDetail.name} — Front of ID`, src: selectedReferralDetail.idFrontImage! })}
+                              className="group relative aspect-[16/10] w-full rounded-2xl overflow-hidden bg-slate-950 border-2 border-slate-200 hover:border-teal-500 transition-all cursor-pointer shadow-sm"
+                            >
+                              <img
+                                src={selectedReferralDetail.idFrontImage}
+                                alt="ID Front"
+                                className="w-full h-full object-contain"
+                              />
+                              <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-lg bg-black/75 text-white text-[11px] font-bold flex items-center gap-1 opacity-90 group-hover:opacity-100">
+                                <Maximize2 className="w-3.5 h-3.5" />
+                                <span>Full Screen</span>
+                              </span>
+                            </button>
+                          ) : (
+                            <div className="aspect-[16/10] w-full rounded-2xl bg-slate-100 border border-dashed border-slate-300 flex items-center justify-center text-xs text-slate-400 font-semibold">
+                              Front ID not provided
+                            </div>
+                          )}
+                        </div>
+
+                        {(selectedReferralDetail.idLayoutMode !== 'front_only' || selectedReferralDetail.idBackImage) && (
+                          <div className="flex flex-col gap-2">
+                            <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+                              Back of ID
+                            </span>
+                            {selectedReferralDetail.idBackImage ? (
+                              <button
+                                type="button"
+                                onClick={() => setFullScreenDocViewer({ label: `${selectedReferralDetail.name} — Back of ID`, src: selectedReferralDetail.idBackImage! })}
+                                className="group relative aspect-[16/10] w-full rounded-2xl overflow-hidden bg-slate-950 border-2 border-slate-200 hover:border-teal-500 transition-all cursor-pointer shadow-sm"
+                              >
+                                <img
+                                  src={selectedReferralDetail.idBackImage}
+                                  alt="ID Back"
+                                  className="w-full h-full object-contain"
+                                />
+                                <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-lg bg-black/75 text-white text-[11px] font-bold flex items-center gap-1 opacity-90 group-hover:opacity-100">
+                                  <Maximize2 className="w-3.5 h-3.5" />
+                                  <span>Full Screen</span>
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="aspect-[16/10] w-full rounded-2xl bg-slate-100 border border-dashed border-slate-300 flex items-center justify-center text-xs text-slate-400 font-semibold">
+                                Back ID not provided
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500">
+                        No Front/Back ID documents attached to this referral record.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Main Admin Decision Actions */}
+                  {isMainAdmin ? (
+                    <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => handleApproveReferral(selectedReferralDetail.id)}
+                        disabled={selectedReferralDetail.status === 'approved'}
+                        className="flex-1 min-h-[46px] py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold text-sm transition-colors cursor-pointer shadow-md flex items-center justify-center gap-2"
+                      >
+                        <CheckCircle2 className="w-5 h-5" />
+                        <span>
+                          {selectedReferralDetail.status === 'approved'
+                            ? 'Approved (Active)'
+                            : selectedReferralDetail.chosenPlan === 'user_sub' ||
+                                selectedReferralDetail.requestType === 'user_sub' ||
+                                selectedReferralDetail.isUserSub
+                              ? 'Approve User Sub (30-Day)'
+                              : selectedReferralDetail.chosenPlan === 'tenant_sub' ||
+                                  selectedReferralDetail.requestType === 'tenant_sub' ||
+                                  selectedReferralDetail.requestType === 'tenant_unlock' ||
+                                  selectedReferralDetail.requestType === 'main_tenant_join' ||
+                                  selectedReferralDetail.referredViaMainTenant
+                                ? 'Approve Tenant Sub (30-Day)'
+                                : 'Approve Referral'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRejectReferral(selectedReferralDetail.id)}
+                        disabled={selectedReferralDetail.status === 'rejected'}
+                        className="flex-1 min-h-[46px] py-3.5 px-4 rounded-2xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-extrabold text-sm transition-colors cursor-pointer shadow-md flex items-center justify-center gap-2"
+                      >
+                        <XCircle className="w-5 h-5" />
+                        <span>{selectedReferralDetail.status === 'rejected' ? 'Rejected' : 'Reject Application'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFreezeReferral(selectedReferralDetail.id, selectedReferralDetail.isFrozen)}
+                        className={`min-h-[46px] py-3.5 px-5 rounded-2xl font-bold text-xs transition-colors cursor-pointer text-white shadow-xs ${
+                          selectedReferralDetail.isFrozen ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-800 hover:bg-slate-900'
+                        }`}
+                      >
+                        {selectedReferralDetail.isFrozen ? 'Unfreeze Account' : 'Freeze Account'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="bg-amber-50 rounded-3xl p-4 border border-amber-200 flex items-center justify-center gap-2 text-xs font-bold text-amber-900">
+                      <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Only Main Admin ({MAIN_ADMIN_EMAIL}) can approve, reject, or freeze this referral.</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Full-Viewport Lightbox for Face Selfie & ID Documents */}
+            {fullScreenDocViewer && (
+              <div
+                onClick={() => setFullScreenDocViewer(null)}
+                className="fixed inset-0 bg-black/95 z-[1450] flex flex-col p-4 animate-in fade-in duration-150"
+              >
+                <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/15">
+                  <span className="text-sm font-bold text-white truncate">{fullScreenDocViewer.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => setFullScreenDocViewer(null)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Close Full Screen
+                  </button>
+                </div>
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex-1 flex items-center justify-center overflow-hidden pt-3"
+                >
+                  <img
+                    src={fullScreenDocViewer.src}
+                    alt={fullScreenDocViewer.label}
+                    className="max-w-full max-h-full object-contain rounded-xl"
+                  />
                 </div>
               </div>
             )}
@@ -4198,54 +6705,61 @@ export default function App() {
           >
             <FloatingToolsWallpaper seedKey={activeModal} count={14} />
             <div className="relative z-10">
-            <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex items-center justify-between gap-2 mb-4">
               {activeModal === 'menu' ? (
-                /* Face Selfie at the top of the Main Menu bar (tap to open full-screen Profile) */
+                /* Face Selfie at the top of the Main Menu bar */
                 <button
-                  onClick={() => setActiveModal('profile')}
-                  className="flex items-center gap-3 flex-1 min-w-0 p-2 -ml-1 rounded-2xl hover:bg-blue-50/80 transition-colors cursor-pointer text-left group"
+                  type="button"
+                  onClick={() => {
+                    playFeatureClickSound();
+                    setActiveModal('profile');
+                  }}
+                  className="flex items-center gap-3 flex-1 min-w-0 p-2 -ml-1 rounded-2xl hover:bg-blue-50/80 transition-colors text-left cursor-pointer group"
                   title="Open Full Profile"
                 >
-                  <div className="relative shrink-0">
+                  <div className="w-12 h-12 rounded-full shrink-0">
                     {userFaceSelfie || currentUser?.photoURL ? (
                       <img
                         src={userFaceSelfie || currentUser?.photoURL || ''}
                         alt={currentUser?.displayName || 'Your Profile'}
                         referrerPolicy="no-referrer"
-                        className="w-11 h-11 rounded-full object-cover border-2 border-emerald-500 ring-2 ring-blue-500/30 shadow-sm group-hover:scale-105 transition-transform"
+                        className="w-full h-full rounded-full object-cover border-2 border-emerald-500 ring-2 ring-blue-500/30 shadow-sm group-hover:scale-105 transition-transform"
                       />
                     ) : (
-                      <div className="w-11 h-11 rounded-full bg-blue-100 text-blue-600 border-2 border-blue-300 flex items-center justify-center group-hover:scale-105 transition-transform">
+                      <div className="w-full h-full rounded-full bg-blue-100 text-blue-600 border-2 border-blue-300 flex items-center justify-center group-hover:scale-105 transition-transform">
                         <Camera className="w-5 h-5" />
                       </div>
                     )}
-                    <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white" />
                   </div>
-                  <div className="flex flex-col min-w-0">
+                  <div className="flex flex-col min-w-0 flex-1">
                     <span className="text-sm font-extrabold text-slate-900 truncate">
                       {currentUser?.displayName || 'Main Menu'}
                     </span>
-                    <span className="text-[11px] font-semibold text-blue-600 truncate">
-                      Tap face selfie to view profile
+                    <span className={`text-[11px] font-semibold truncate ${isReferralInactive ? 'text-amber-600' : 'text-blue-600'}`}>
+                      {isReferralInactive ? 'Inactive • Pending Tenant Approval' : 'Tap face selfie to view profile'}
                     </span>
                   </div>
                 </button>
               ) : (
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   {activeModal !== 'congratsGig' && activeModal !== 'congratsComplete' && activeModal !== 'thankOwner' && activeModal !== 'rateGig' && (
                     <button 
-                      onClick={() => setActiveModal('menu')}
-                      className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs"
+                      onClick={() => {
+                        playFeatureClickSound();
+                        setActiveModal('menu');
+                      }}
+                      className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-xs shrink-0"
                       title="Back to Menu"
                     >
                       <ArrowLeft className="w-5 h-5" />
                     </button>
                   )}
-                  <h3 className="text-lg font-bold text-slate-800 capitalize">
+                  <h3 className="text-lg font-bold text-slate-800 capitalize truncate">
                     {activeModal === 'createGig' && 'Create Gig Post'}
                     {activeModal === 'editGig' && 'Edit Gig Post'}
                     {activeModal === 'sellItem' && 'Sell Item'}
-                    {activeModal === 'tenant' && 'Tenant Portal'}
+                    {activeModal === 'tenant' && 'Tenant Sub'}
+                    {activeModal === 'userSub' && 'User Sub'}
                     {activeModal === 'settings' && 'Settings'}
                     {activeModal === 'auth' && 'Account'}
                     {activeModal === 'congratsGig' && 'Congratulations! 🎉'}
@@ -4267,101 +6781,189 @@ export default function App() {
               <div className="flex flex-col gap-4 py-2">
                 <div className="grid grid-cols-3 gap-2.5">
                   <button 
-                    onClick={() => setActiveModal('createGig')}
-                    className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-slate-100/80 text-slate-700 transition-all cursor-pointer group"
+                    type="button"
+                    onClick={() => {
+                      playFeatureClickSound();
+                      setActiveModal('createGig');
+                    }}
+                    className="flex flex-col items-center gap-2 p-2.5 rounded-2xl hover:bg-slate-100/80 transition-all cursor-pointer group"
                   >
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-400 via-blue-600 to-indigo-700 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(37,99,235,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-110 group-hover:shadow-[0_12px_28px_rgba(37,99,235,0.6)] transition-all">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-400 via-blue-600 to-indigo-700 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(37,99,235,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-105 group-hover:shadow-[0_12px_28px_rgba(37,99,235,0.6)] transition-all">
                       <PlusCircle className="w-7 h-7 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" />
                     </div>
-                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">Create Gig</span>
+                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">
+                      Create Gig
+                    </span>
                   </button>
 
                   <button 
+                    type="button"
                     onClick={() => {
+                      playFeatureClickSound();
                       setGigCategoryFilter('All');
                       setAllPostsSearchQuery('');
                       setActiveModal('allPosts');
                     }}
-                    className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-slate-100/80 text-slate-700 transition-all cursor-pointer group"
+                    className="flex flex-col items-center gap-2 p-2.5 rounded-2xl hover:bg-slate-100/80 transition-all cursor-pointer group"
                   >
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 via-emerald-600 to-teal-700 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(5,150,105,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-110 group-hover:shadow-[0_12px_28px_rgba(5,150,105,0.6)] transition-all">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 via-emerald-600 to-teal-700 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(5,150,105,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-105 group-hover:shadow-[0_12px_28px_rgba(5,150,105,0.6)] transition-all">
                       <Briefcase className="w-7 h-7 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" />
                     </div>
-                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">All Posts</span>
+                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">
+                      All Posts
+                    </span>
                   </button>
 
                   <button 
+                    type="button"
                     onClick={() => {
+                      playFeatureClickSound();
                       setSeekerTradeFilter('All');
                       setSeekersSearchQuery('');
                       setActiveModal('allSeekers');
                     }}
-                    className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-slate-100/80 text-slate-700 transition-all cursor-pointer group"
+                    className="flex flex-col items-center gap-2 p-2.5 rounded-2xl hover:bg-slate-100/80 transition-all cursor-pointer group"
                   >
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-cyan-400 via-cyan-600 to-blue-700 text-white flex items-center justify-center shadow-[0_8px_22px_rgba(6,182,212,0.5),inset_0_2px_4px_rgba(255,255,255,0.45),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-110 group-hover:shadow-[0_12px_30px_rgba(6,182,212,0.7)] transition-all">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-cyan-400 via-cyan-600 to-blue-700 text-white flex items-center justify-center shadow-[0_8px_22px_rgba(6,182,212,0.5),inset_0_2px_4px_rgba(255,255,255,0.45),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-105 group-hover:shadow-[0_12px_30px_rgba(6,182,212,0.7)] transition-all">
                       <UserCheck className="w-7 h-7 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" />
                     </div>
-                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">All Seekers</span>
+                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">
+                      All Seekers
+                    </span>
                   </button>
 
                   <button 
-                    onClick={() => setActiveModal('sellItem')}
-                    className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-slate-100/80 text-slate-700 transition-all cursor-pointer group"
+                    type="button"
+                    onClick={() => {
+                      playFeatureClickSound();
+                      setActiveModal('sellItem');
+                    }}
+                    className="flex flex-col items-center gap-2 p-2.5 rounded-2xl hover:bg-slate-100/80 transition-all cursor-pointer group"
                   >
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400 via-amber-600 to-orange-700 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(217,119,6,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-110 group-hover:shadow-[0_12px_28px_rgba(217,119,6,0.6)] transition-all">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400 via-amber-600 to-orange-700 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(217,119,6,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-105 group-hover:shadow-[0_12px_28px_rgba(217,119,6,0.6)] transition-all">
                       <Tag className="w-7 h-7 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" />
                     </div>
-                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">Sell Item</span>
+                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">
+                      Sell Item
+                    </span>
                   </button>
 
                   <button 
+                    type="button"
                     onClick={() => {
+                      playFeatureClickSound();
                       setItemCategoryFilter('All');
                       setMarketplaceSearchQuery('');
                       setActiveModal('marketplace');
                     }}
-                    className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-slate-100/80 text-slate-700 transition-all cursor-pointer group"
+                    className="flex flex-col items-center gap-2 p-2.5 rounded-2xl hover:bg-slate-100/80 transition-all cursor-pointer group"
                   >
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-400 via-indigo-600 to-purple-700 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(79,70,229,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-110 group-hover:shadow-[0_12px_28px_rgba(79,70,229,0.6)] transition-all">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-400 via-indigo-600 to-purple-700 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(79,70,229,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-105 group-hover:shadow-[0_12px_28px_rgba(79,70,229,0.6)] transition-all">
                       <ShoppingBag className="w-7 h-7 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" />
                     </div>
-                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">Marketplace</span>
+                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">
+                      Marketplace
+                    </span>
                   </button>
 
-                  <button 
-                    onClick={() => setActiveModal('tenant')}
-                    className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-slate-100/80 text-slate-700 transition-all cursor-pointer group"
-                  >
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-teal-400 via-teal-600 to-cyan-800 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(13,148,136,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-110 group-hover:shadow-[0_12px_28px_rgba(13,148,136,0.6)] transition-all">
-                      <Home className="w-7 h-7 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" />
-                    </div>
-                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">Tenant</span>
-                  </button>
+                  {!shouldHideTenantSubIcon && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playFeatureClickSound();
+                        setActiveModal('tenant');
+                      }}
+                      className="flex flex-col items-center gap-2 p-2.5 rounded-2xl hover:bg-slate-100/80 transition-all cursor-pointer group"
+                    >
+                      <div className="relative w-14 h-14">
+                        <div className="w-full h-full rounded-2xl bg-gradient-to-br from-teal-400 via-teal-600 to-cyan-800 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(13,148,136,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-105 group-hover:shadow-[0_12px_28px_rgba(13,148,136,0.6)] transition-all">
+                          <Home className="w-7 h-7 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" />
+                        </div>
+                        {!isTenantUser ? (
+                          <span className="pointer-events-none absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-amber-500 text-white border-2 border-white flex items-center justify-center shadow-md">
+                            <Lock className="w-3 h-3" />
+                          </span>
+                        ) : (!isMainAdmin && tenantSubExpiresAt && tenantSubExpiresAt > countdownNow) ? (
+                          <span className="pointer-events-none absolute -top-1.5 -right-1.5 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9px] font-black border-2 border-white shadow-md tabular-nums">
+                            {Math.max(0, Math.ceil((tenantSubExpiresAt - countdownNow) / (1000 * 60 * 60 * 24)))}d
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className="text-xs font-bold text-slate-800 text-center leading-tight">
+                        {isTenantUser ? 'Tenant Sub' : 'Tenant Sub 🔒'}
+                      </span>
+                    </button>
+                  )}
+
+                  {!shouldHideUserSubIcon && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playFeatureClickSound();
+                        setActiveModal('userSub');
+                      }}
+                      className="flex flex-col items-center gap-2 p-2.5 rounded-2xl hover:bg-slate-100/80 transition-all cursor-pointer group"
+                    >
+                      <div className="relative w-14 h-14">
+                        <div className="w-full h-full rounded-2xl bg-gradient-to-br from-violet-400 via-purple-600 to-fuchsia-700 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(139,92,246,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-105 group-hover:shadow-[0_12px_28px_rgba(139,92,246,0.6)] transition-all">
+                          <ShieldCheck className="w-7 h-7 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" />
+                        </div>
+                        {isUserSubApproved && userSubExpiresAt ? (
+                          <span className="pointer-events-none absolute -top-1.5 -right-1.5 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9px] font-black border-2 border-white shadow-md tabular-nums">
+                            {Math.max(0, Math.ceil((userSubExpiresAt - countdownNow) / (1000 * 60 * 60 * 24)))}d
+                          </span>
+                        ) : !isMainAdmin ? (
+                          <span className="pointer-events-none absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-amber-500 text-white border-2 border-white flex items-center justify-center shadow-md">
+                            <Lock className="w-3 h-3" />
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className="text-xs font-bold text-slate-800 text-center leading-tight">
+                        {isUserSubApproved || isMainAdmin ? 'User Sub' : 'User Sub 🔒'}
+                      </span>
+                    </button>
+                  )}
 
                   <button 
-                    onClick={() => setActiveModal('referrals')}
-                    className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-slate-100/80 text-slate-700 transition-all cursor-pointer group"
+                    type="button"
+                    onClick={() => {
+                      playFeatureClickSound();
+                      setActiveModal('referrals');
+                    }}
+                    className="flex flex-col items-center gap-2 p-2.5 rounded-2xl hover:bg-slate-100/80 transition-all cursor-pointer group"
                   >
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-400 via-purple-600 to-indigo-800 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(147,51,234,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-110 group-hover:shadow-[0_12px_28px_rgba(147,51,234,0.6)] transition-all">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-400 via-purple-600 to-indigo-800 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(147,51,234,0.4),inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)] group-hover:scale-105 group-hover:shadow-[0_12px_28px_rgba(147,51,234,0.6)] transition-all">
                       <UserPlus className="w-7 h-7 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" />
                     </div>
-                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">Referrals</span>
+                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">
+                      Referrals
+                    </span>
                   </button>
 
                   <button 
-                    onClick={() => setActiveModal('settings')}
-                    className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-slate-100/80 text-slate-700 transition-all cursor-pointer group"
+                    type="button"
+                    onClick={() => {
+                      playFeatureClickSound();
+                      setActiveModal('settings');
+                    }}
+                    className="flex flex-col items-center gap-2 p-2.5 rounded-2xl hover:bg-slate-100/80 transition-all cursor-pointer group"
                   >
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-slate-600 via-slate-700 to-slate-900 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(51,65,85,0.4),inset_0_2px_4px_rgba(255,255,255,0.35),inset_0_-2px_4px_rgba(0,0,0,0.25)] group-hover:scale-110 group-hover:shadow-[0_12px_28px_rgba(51,65,85,0.6)] transition-all">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-slate-600 via-slate-700 to-slate-900 text-white flex items-center justify-center shadow-[0_8px_20px_rgba(51,65,85,0.4),inset_0_2px_4px_rgba(255,255,255,0.35),inset_0_-2px_4px_rgba(0,0,0,0.25)] group-hover:scale-105 group-hover:shadow-[0_12px_28px_rgba(51,65,85,0.6)] transition-all">
                       <Settings className="w-7 h-7 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" />
                     </div>
-                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">Settings</span>
+                    <span className="text-xs font-bold text-slate-800 text-center leading-tight">
+                      Settings
+                    </span>
                   </button>
                 </div>
 
                 {!currentUser && (
                   <button 
-                    onClick={() => setActiveModal('auth')}
+                    type="button"
+                    onClick={() => {
+                      playFeatureClickSound();
+                      setActiveModal('auth');
+                    }}
                     className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition-colors cursor-pointer shadow-md"
                   >
                     <LogIn className="w-4 h-4" />
@@ -4372,94 +6974,778 @@ export default function App() {
             )}
 
             {activeModal === 'tenant' && (
-              <div className="flex flex-col gap-5 py-2">
-                {/* Dashboard Header Banner */}
-                <div className="p-4 rounded-3xl bg-gradient-to-r from-teal-900 via-slate-900 to-cyan-950 text-white shadow-xl border border-teal-500/30 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-2xl bg-teal-500/20 border border-teal-400/40 text-teal-300 flex items-center justify-center shrink-0 shadow-inner">
-                      <Home className="w-6 h-6" />
+              (!isMainAdmin && (selectedSubscriptionPlan === 'user_sub' || isUserSubApproved)) ? (
+                <div className="flex flex-col items-center text-center gap-4 py-4">
+                  <div className="w-14 h-14 rounded-2xl bg-violet-100 text-violet-700 flex items-center justify-center">
+                    <ShieldCheck className="w-7 h-7" />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <h4 className="text-sm font-extrabold text-slate-900">User Sub Plan Selected</h4>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      You can only choose one plan. Since User Sub is selected or active, Tenant Sub is unavailable.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal('userSub')}
+                    className="w-full min-h-[44px] py-3 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer shadow-md"
+                  >
+                    Open User Sub
+                  </button>
+                </div>
+              ) : !isTenantUser ? (
+                <div className="flex flex-col gap-4 py-2">
+                  <div className="p-4 rounded-3xl bg-gradient-to-r from-slate-900 via-teal-950 to-slate-900 text-white shadow-xl border border-amber-400/40 flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+                      <Lock className="w-6 h-6" />
                     </div>
-                    <div className="flex flex-col">
-                      <h4 className="text-sm font-extrabold tracking-wide text-white">Tenant Dashboard</h4>
-                      <p className="text-[11px] text-teal-200">Active Lease & Network Overview</p>
+                    <div className="flex flex-col min-w-0">
+                      <h4 className="text-sm font-extrabold text-white">Tenant Sub Verification</h4>
+                      <p className="text-[11px] text-slate-300 leading-snug">
+                        Upload or capture your ID document to submit Tenant Sub for approval and start your 30-day timer.
+                      </p>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black uppercase tracking-wider border border-emerald-500/40">
-                    Verified
-                  </span>
-                </div>
 
-                {/* Dashboard Metric Cards */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-col gap-1">
-                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Tenant Sub Profit</span>
-                    <span className="text-base font-black text-slate-900">{formatWithCurrency('0.00', userCurrency)}</span>
-                    <span className="text-[10px] text-slate-400 font-semibold flex items-center gap-1">
-                      <span>No earnings yet</span>
-                    </span>
-                  </div>
-
-                  <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-col gap-1">
-                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">User Sub Profit</span>
-                    <span className="text-base font-black text-slate-900">{formatWithCurrency('0.00', userCurrency)}</span>
-                    <span className="text-[10px] text-slate-400 font-semibold flex items-center gap-1">
-                      <span>No earnings yet</span>
-                    </span>
-                  </div>
-                </div>
-
-                {/* Total Profit Balance Card */}
-                <div className="p-4 rounded-2xl bg-slate-900 text-white shadow-md border border-slate-800 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
-                      <Coins className="w-5 h-5" />
+                  {!currentUser ? (
+                    <div className="p-5 rounded-2xl bg-blue-50 border border-blue-200 flex flex-col items-center text-center gap-3">
+                      <p className="text-xs font-semibold text-slate-700">
+                        Please sign in first so your Tenant Sub ID submission is linked to your account.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('auth')}
+                        className="w-full min-h-[44px] py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                      >
+                        <LogIn className="w-4 h-4" />
+                        <span>Sign In to Verify Tenant Sub</span>
+                      </button>
                     </div>
-                    <span className="text-xs font-bold text-slate-300">Total Profit Balance</span>
-                  </div>
-                  <span className="text-xl font-black text-emerald-400">
-                    {formatWithCurrency('0.00', userCurrency)}
-                  </span>
-                </div>
+                  ) : tenantVerificationStatus === 'pending' ? (
+                    <div className="p-5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col items-center text-center gap-3">
+                      <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
+                        <Clock className="w-6 h-6 animate-pulse" />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <h4 className="text-sm font-extrabold text-amber-900">ID Documents Submitted</h4>
+                        <p className="text-xs text-amber-800 leading-relaxed">
+                          Your ID documents are waiting in Referrals for approval. Once approved, User Sub hides and your 30-day Tenant Sub countdown begins.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTenantVerificationStatus('none')}
+                        className="min-h-[40px] px-4 py-2 rounded-xl bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        Update / Resubmit ID Photos
+                      </button>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSubmitTenantVerification} className="flex flex-col gap-3">
+                      {isParentTenantCapReached && (
+                        <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-800 font-semibold flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                          <span>
+                            This referral tenant has reached the maximum limit of {REFERRAL_TENANT_MAX_TENANTS} Tenant Sub signups. You may choose User Sub if slots remain, or sign up directly.
+                          </span>
+                        </div>
+                      )}
 
-                {/* Referral Link Dashboard Box */}
-                <div className="flex flex-col gap-2 p-4 rounded-2xl bg-slate-50 border border-slate-200">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800">Tenant Referral Network Link</span>
-                    <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">Earn 5%</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={`https://app.mapwithuserlocat.app/ref/tenant_${currentUser?.uid || 'user'}`}
-                      className="w-full py-2 px-3 text-xs bg-white rounded-xl border border-slate-200 text-slate-600 font-mono focus:outline-none"
-                    />
-                    <button
-                      onClick={() => {
-                        const link = `https://app.mapwithuserlocat.app/ref/tenant_${currentUser?.uid || 'user'}`;
-                        navigator.clipboard.writeText(link);
-                        showToast('Tenant referral link copied to clipboard!', 'success');
-                      }}
-                      className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shrink-0 shadow-sm"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy</span>
-                    </button>
-                  </div>
-                </div>
+                      {tenantVerificationStatus === 'rejected' && (
+                        <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-800 font-semibold flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                          <span>Your previous ID submission was rejected. Upload or capture clear ID documents and submit again.</span>
+                        </div>
+                      )}
 
-                <button
-                  onClick={() => setActiveModal('menu')}
-                  className="w-full py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer mt-1"
-                >
-                  Back to Main Menu
-                </button>
-              </div>
+                      <IdDocumentCapture
+                        frontImage={tenantIdFrontImage}
+                        backImage={tenantIdBackImage}
+                        onFrontChange={setTenantIdFrontImage}
+                        onBackChange={setTenantIdBackImage}
+                        singleSided={tenantIdSingleSided}
+                        onSingleSidedChange={setTenantIdSingleSided}
+                      />
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="tel"
+                          value={tenantVerifyPhone}
+                          onChange={(e) => setTenantVerifyPhone(e.target.value)}
+                          placeholder="Phone number (optional)"
+                          className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200 focus:outline-teal-600"
+                        />
+                        <input
+                          type="text"
+                          value={tenantVerifyLocation}
+                          onChange={(e) => setTenantVerifyLocation(e.target.value)}
+                          placeholder="City / Area (optional)"
+                          className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200 focus:outline-teal-600"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={!tenantIdFrontImage || (!tenantIdSingleSided && !tenantIdBackImage) || isSubmittingTenantVerify || isParentTenantCapReached}
+                        className="w-full min-h-[44px] py-3 rounded-2xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-extrabold text-xs shadow-md transition-colors cursor-pointer flex items-center justify-center gap-2"
+                      >
+                        {isSubmittingTenantVerify ? (
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <>
+                            <FileCheck2 className="w-4 h-4" />
+                            <span>Submit ID for Tenant Sub</span>
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal('menu')}
+                    className="w-full min-h-[40px] py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    Back to Main Menu
+                  </button>
+                </div>
+              ) : (() => {
+                const originUrl =
+                  typeof window !== 'undefined' ? window.location.origin : 'https://app.mapwithuserlocat.app';
+                const referralParam = isMainAdmin ? 'main_tenant' : `tenant_${currentUser?.uid || 'user'}`;
+                const tenantInviteLink = `${originUrl}/?ref=${referralParam}`;
+                const scopedMembers = isMainAdmin
+                  ? tenantReferrals.filter((r) => r.applicantUid !== currentUser?.uid)
+                  : tenantReferrals.filter((r) => r.parentTenantUid === currentUser?.uid);
+                const activeTenantSubCount = scopedMembers.filter(
+                  (r) => r.status === 'approved' && !r.isFrozen && isReferralTenantSub(r)
+                ).length;
+                const activeUserSubCount = scopedMembers.filter(
+                  (r) => isReferralUserSub(r)
+                ).length;
+
+                const nowDate = new Date();
+                const dashboardMonthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).getTime();
+                const calcMemberDashboardProfit = (member: (typeof tenantReferrals)[number]) => {
+                  if (member.status !== 'approved' || member.isFrozen) return 0;
+                  const memberMetrics = getReferralMetrics(member);
+                  const memberDirectGigsShare = member.applicantUid
+                    ? gigs.reduce((sum, g) => {
+                        if (g.status !== 'completed') return sum;
+                        const completedAt = g.acceptedAt || g.createdAtMs || 0;
+                        if (completedAt < dashboardMonthStartMs) return sum;
+                        const isDirect =
+                          g.acceptedApplicant?.uid === member.applicantUid ||
+                          g.userId === member.applicantUid;
+                        if (!isDirect) return sum;
+                        const budgetVal = Number(String(g.budget || '0').replace(/[^0-9.-]/g, '')) || 0;
+                        return sum + budgetVal * 0.05;
+                      }, 0)
+                    : 0;
+                  return memberMetrics.monthlyTotalProfit + memberDirectGigsShare;
+                };
+                const tenantSubMonthlyProfit = scopedMembers
+                  .filter((r) => isReferralTenantSub(r))
+                  .reduce((sum, r) => sum + calcMemberDashboardProfit(r), 0);
+                const userSubMonthlyProfit = scopedMembers
+                  .filter((r) => isReferralUserSub(r))
+                  .reduce((sum, r) => sum + calcMemberDashboardProfit(r), 0);
+                const totalDashboardMonthlyProfit = tenantSubMonthlyProfit + userSubMonthlyProfit;
+
+                const hasTenantCountdown = Boolean(tenantSubExpiresAt && tenantSubExpiresAt > countdownNow);
+                const tRemMs = hasTenantCountdown ? Math.max(0, tenantSubExpiresAt! - countdownNow) : 0;
+                const tDays = Math.floor(tRemMs / (1000 * 60 * 60 * 24));
+                const tHours = Math.floor((tRemMs / (1000 * 60 * 60)) % 24);
+                const tMins = Math.floor((tRemMs / (1000 * 60)) % 60);
+                const tSecs = Math.floor((tRemMs / 1000) % 60);
+
+                const quotaTenantCount = Math.max(
+                  scopedMembers.filter((r) => r.status !== 'rejected' && isReferralTenantSub(r)).length,
+                  (!isMainAdmin && currentUser?.uid ? usersReferralMetaById[currentUser.uid]?.referralTenantCount || 0 : 0)
+                );
+                const quotaUserSubCount = Math.max(
+                  scopedMembers.filter((r) => r.status !== 'rejected' && isReferralUserSub(r)).length,
+                  (!isMainAdmin && currentUser?.uid ? usersReferralMetaById[currentUser.uid]?.referralUserSubCount || 0 : 0)
+                );
+                const tenantCapPct = Math.min(100, Math.round((quotaTenantCount / REFERRAL_TENANT_MAX_TENANTS) * 100));
+                const userSubCapPct = Math.min(100, Math.round((quotaUserSubCount / REFERRAL_TENANT_MAX_USER_SUBS) * 100));
+
+                return (
+                  <div className="flex flex-col gap-4 py-2">
+                    {/* Dashboard Header Banner */}
+                    <div className="p-4 rounded-3xl bg-gradient-to-r from-teal-900 via-slate-900 to-cyan-950 text-white shadow-xl border border-teal-500/30 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-2xl bg-teal-500/20 border border-teal-400/40 text-teal-300 flex items-center justify-center shrink-0 shadow-inner">
+                          {isMainAdmin ? <Crown className="w-6 h-6" /> : <Home className="w-6 h-6" />}
+                        </div>
+                        <div className="flex flex-col min-w-0">
+                          <h4 className="text-sm font-extrabold tracking-wide text-white truncate">
+                            {isMainAdmin ? 'Main Tenant Dashboard' : 'Tenant Sub Dashboard'}
+                          </h4>
+                          <p className="text-[11px] text-teal-200 truncate">
+                            Active Lease &amp; Network Overview
+                          </p>
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-[10px] font-black uppercase tracking-wider border border-emerald-500/40 shrink-0">
+                        {isMainAdmin ? 'Main Admin' : 'Verified'}
+                      </span>
+                    </div>
+
+                    {/* 30-Day Tenant Sub Countdown Timer */}
+                    {hasTenantCountdown && tenantSubExpiresAt && (
+                      <div className="p-4 rounded-2xl bg-slate-900 text-white border border-teal-500/40 flex flex-col gap-3">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-teal-300 flex items-center gap-1.5">
+                            <Clock className="w-4 h-4" />
+                            <span>Tenant Sub 30-Day Timer</span>
+                          </span>
+                          <span className="text-[11px] text-slate-300 tabular-nums">
+                            Ends {new Date(tenantSubExpiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-2 text-center">
+                          <div className="p-2 rounded-xl bg-white/10">
+                            <div className="text-base font-black tabular-nums">{String(tDays).padStart(2, '0')}</div>
+                            <div className="text-[9px] font-bold uppercase text-slate-300">Days</div>
+                          </div>
+                          <div className="p-2 rounded-xl bg-white/10">
+                            <div className="text-base font-black tabular-nums">{String(tHours).padStart(2, '0')}</div>
+                            <div className="text-[9px] font-bold uppercase text-slate-300">Hours</div>
+                          </div>
+                          <div className="p-2 rounded-xl bg-white/10">
+                            <div className="text-base font-black tabular-nums">{String(tMins).padStart(2, '0')}</div>
+                            <div className="text-[9px] font-bold uppercase text-slate-300">Mins</div>
+                          </div>
+                          <div className="p-2 rounded-xl bg-white/10">
+                            <div className="text-base font-black text-cyan-300 tabular-nums">{String(tSecs).padStart(2, '0')}</div>
+                            <div className="text-[9px] font-bold uppercase text-slate-300">Secs</div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Dashboard Metric Cards */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-col gap-1">
+                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Tenant Sub Profit</span>
+                        <span className="text-base font-black text-slate-900 tabular-nums">
+                          {formatWithCurrency(tenantSubMonthlyProfit.toFixed(2), userCurrency)}
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-semibold tabular-nums">
+                          {activeTenantSubCount} {activeTenantSubCount === 1 ? 'active member' : 'active members'}
+                        </span>
+                      </div>
+
+                      <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-col gap-1">
+                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">User Sub Profit</span>
+                        <span className="text-base font-black text-slate-900 tabular-nums">
+                          {formatWithCurrency(userSubMonthlyProfit.toFixed(2), userCurrency)}
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-semibold tabular-nums">
+                          {activeUserSubCount} {activeUserSubCount === 1 ? 'User Sub' : 'User Subs'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Referral Cap Limits for Referral Tenants Referred via Main Tenant Link */}
+                    {!isMainAdmin && isCurrentUserViaMainTenant && (
+                      <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-col gap-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-slate-900">Referral Signup Limits</span>
+                          <span className="text-[10px] font-bold text-teal-700">Main Tenant Link Tier</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-semibold text-slate-600">Tenant Subs</span>
+                              <span className={`font-black tabular-nums ${quotaTenantCount >= REFERRAL_TENANT_MAX_TENANTS ? 'text-red-600' : 'text-teal-700'}`}>
+                                {quotaTenantCount} / {REFERRAL_TENANT_MAX_TENANTS}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                              <div
+                                className={`h-full transition-all ${quotaTenantCount >= REFERRAL_TENANT_MAX_TENANTS ? 'bg-red-500' : 'bg-teal-600'}`}
+                                style={{ width: `${tenantCapPct}%` }}
+                              />
+                            </div>
+                            <span className="text-[10px] text-slate-500 tabular-nums">
+                              {quotaTenantCount >= REFERRAL_TENANT_MAX_TENANTS
+                                ? 'Limit reached'
+                                : `${REFERRAL_TENANT_MAX_TENANTS - quotaTenantCount} slots remaining`}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-semibold text-slate-600">User Subs</span>
+                              <span className={`font-black tabular-nums ${quotaUserSubCount >= REFERRAL_TENANT_MAX_USER_SUBS ? 'text-red-600' : 'text-violet-700'}`}>
+                                {quotaUserSubCount} / {REFERRAL_TENANT_MAX_USER_SUBS}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                              <div
+                                className={`h-full transition-all ${quotaUserSubCount >= REFERRAL_TENANT_MAX_USER_SUBS ? 'bg-red-500' : 'bg-violet-600'}`}
+                                style={{ width: `${userSubCapPct}%` }}
+                              />
+                            </div>
+                            <span className="text-[10px] text-slate-500 tabular-nums">
+                              {quotaUserSubCount >= REFERRAL_TENANT_MAX_USER_SUBS
+                                ? 'Limit reached'
+                                : `${REFERRAL_TENANT_MAX_USER_SUBS - quotaUserSubCount} slots remaining`}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Total Profit Balance Card */}
+                    <div className="p-4 rounded-2xl bg-slate-900 text-white shadow-md border border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
+                          <Coins className="w-5 h-5" />
+                        </div>
+                        <div className="flex flex-col">
+                          <span className="text-xs font-bold text-slate-300">Monthly Profit Balance</span>
+                          <span className="text-[10px] text-slate-400 tabular-nums">
+                            {scopedMembers.length} total network referrals
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-xl font-black text-emerald-400 tabular-nums">
+                        {formatWithCurrency(totalDashboardMonthlyProfit.toFixed(2), userCurrency)}
+                      </span>
+                    </div>
+
+                    {/* Referral Link Dashboard Box */}
+                    <div className="flex flex-col gap-2 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-800">
+                          {isMainAdmin ? 'Main Tenant Onboarding Link' : 'Tenant Referral Network Link'}
+                        </span>
+                        <span className="text-[10px] font-bold text-blue-700">Earn 5%</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={tenantInviteLink}
+                          className="w-full py-2 px-3 text-xs bg-white rounded-xl border border-slate-200 text-slate-600 font-mono focus:outline-none"
+                        />
+                        <button
+                          onClick={() => {
+                            navigator.clipboard.writeText(tenantInviteLink);
+                            showToast(
+                              isMainAdmin
+                                ? 'Main Tenant invite link copied!'
+                                : 'Tenant referral link copied!',
+                              'success'
+                            );
+                          }}
+                          className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shrink-0 shadow-sm min-h-[38px]"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        {isMainAdmin
+                          ? 'Anyone joining through this link is flagged as a Tenant applicant in Referrals and unlocks their own Tenant Dashboard upon your approval.'
+                          : isCurrentUserViaMainTenant
+                            ? `Joined via Main Tenant link: you can refer and sign up up to ${REFERRAL_TENANT_MAX_TENANTS} Tenant Subs and ${REFERRAL_TENANT_MAX_USER_SUBS} User Subs.`
+                            : 'Share this link to onboard members under your Tenant Dashboard. User Sub signups are synced globally to Main Admin Referrals.'}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5 mt-1">
+                      <button
+                        onClick={() => setActiveModal('referrals')}
+                        className="min-h-[44px] py-3 px-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
+                      >
+                        <Users className="w-4 h-4" />
+                        <span>View Referrals</span>
+                      </button>
+                      <button
+                        onClick={() => setActiveModal('menu')}
+                        className="min-h-[44px] py-3 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                      >
+                        Back to Menu
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()
+            )}
+
+            {activeModal === 'userSub' && (
+              isMainAdmin ? (() => {
+                const originUrl =
+                  typeof window !== 'undefined' ? window.location.origin : 'https://app.mapwithuserlocat.app';
+                const mainTenantInviteLink = `${originUrl}/?ref=main_tenant`;
+                return (
+                  <div className="flex flex-col gap-4 py-2">
+                    <div className="p-4 rounded-3xl bg-gradient-to-r from-violet-900 via-indigo-950 to-slate-900 text-white shadow-xl border border-violet-500/30 flex items-center gap-3">
+                      <div className="w-11 h-11 rounded-2xl bg-violet-500/20 border border-violet-400/40 text-violet-300 flex items-center justify-center shrink-0">
+                        <Crown className="w-6 h-6" />
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <h4 className="text-sm font-extrabold text-white truncate">Main Admin · User Sub Overview</h4>
+                        <p className="text-[11px] text-violet-200 leading-snug">
+                          User Subs joining via your Main Tenant link get unlimited invites and their own Referral Link inside User Sub.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-2 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-800">Main Tenant Onboarding Link</span>
+                        <span className="text-[10px] font-bold text-violet-700">Unlimited</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={mainTenantInviteLink}
+                          className="w-full py-2 px-3 text-xs bg-white rounded-xl border border-slate-200 text-slate-600 font-mono focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(mainTenantInviteLink);
+                            showToast('Main Tenant onboarding link copied!', 'success');
+                          }}
+                          className="px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shrink-0 shadow-sm min-h-[38px]"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('referrals')}
+                        className="min-h-[44px] py-3 px-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs transition-colors cursor-pointer"
+                      >
+                        Open Referrals
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('tenant')}
+                        className="min-h-[44px] py-3 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs transition-colors cursor-pointer"
+                      >
+                        Open Tenant Sub
+                      </button>
+                    </div>
+                  </div>
+                );
+              })() : (!isMainAdmin && (selectedSubscriptionPlan === 'tenant_sub' || isTenantSubApproved)) ? (
+                <div className="flex flex-col items-center text-center gap-4 py-4">
+                  <div className="w-14 h-14 rounded-2xl bg-teal-100 text-teal-700 flex items-center justify-center">
+                    <Home className="w-7 h-7" />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <h4 className="text-sm font-extrabold text-slate-900">Tenant Sub Plan Selected</h4>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      You can only choose one plan. Since Tenant Sub is already selected or active, User Sub is unavailable.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal('tenant')}
+                    className="w-full min-h-[44px] py-3 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer shadow-md"
+                  >
+                    Open Tenant Sub
+                  </button>
+                </div>
+              ) : (isUserSubApproved && userSubExpiresAt && userSubExpiresAt > countdownNow) ? (() => {
+                const remainingMs = Math.max(0, userSubExpiresAt - countdownNow);
+                const days = Math.floor(remainingMs / (1000 * 60 * 60 * 24));
+                const hours = Math.floor((remainingMs / (1000 * 60 * 60)) % 24);
+                const minutes = Math.floor((remainingMs / (1000 * 60)) % 60);
+                const seconds = Math.floor((remainingMs / 1000) % 60);
+                const originUrl =
+                  typeof window !== 'undefined' ? window.location.origin : 'https://app.mapwithuserlocat.app';
+                const userSubInviteLink = `${originUrl}/?ref=user_${currentUser?.uid || 'member'}`;
+                const userSubInviteCount = currentUser?.uid
+                  ? usersReferralMetaById[currentUser.uid]?.userSubInviteCount || 0
+                  : 0;
+
+                return (
+                  <div className="flex flex-col gap-4 py-2">
+                    <div className="p-4 rounded-3xl bg-gradient-to-r from-violet-900 via-indigo-950 to-slate-900 text-white shadow-xl border border-violet-500/30 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-2xl bg-violet-500/20 border border-violet-400/40 text-violet-300 flex items-center justify-center shrink-0">
+                          <ShieldCheck className="w-6 h-6" />
+                        </div>
+                        <div className="flex flex-col min-w-0">
+                          <h4 className="text-sm font-extrabold text-white truncate">User Sub Active</h4>
+                          <p className="text-[11px] text-violet-200 truncate">Approved 30-Day Subscription</p>
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-[10px] font-black uppercase tracking-wider border border-emerald-500/40 shrink-0">
+                        Verified
+                      </span>
+                    </div>
+
+                    <div className="p-4 rounded-2xl bg-slate-900 text-white border border-violet-500/40 flex flex-col gap-3">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-violet-300 flex items-center gap-1.5">
+                          <Clock className="w-4 h-4" />
+                          <span>User Sub 30-Day Timer</span>
+                        </span>
+                        <span className="text-[11px] text-slate-300 tabular-nums">
+                          Ends {new Date(userSubExpiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-2 text-center">
+                        <div className="p-2.5 rounded-xl bg-white/10">
+                          <div className="text-lg font-black tabular-nums">{String(days).padStart(2, '0')}</div>
+                          <div className="text-[9px] font-bold uppercase text-violet-200">Days</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white/10">
+                          <div className="text-lg font-black tabular-nums">{String(hours).padStart(2, '0')}</div>
+                          <div className="text-[9px] font-bold uppercase text-violet-200">Hours</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white/10">
+                          <div className="text-lg font-black tabular-nums">{String(minutes).padStart(2, '0')}</div>
+                          <div className="text-[9px] font-bold uppercase text-violet-200">Mins</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white/10">
+                          <div className="text-lg font-black text-cyan-300 tabular-nums">{String(seconds).padStart(2, '0')}</div>
+                          <div className="text-[9px] font-bold uppercase text-violet-200">Secs</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* User Sub Referral Link Box */}
+                    <div className="flex flex-col gap-2.5 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-900">User Sub Referral Link</span>
+                        <span className="text-[10px] font-extrabold text-violet-700">
+                          Unlimited Invites
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={userSubInviteLink}
+                          className="w-full py-2 px-3 text-xs bg-white rounded-xl border border-slate-200 text-slate-600 font-mono focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(userSubInviteLink);
+                            showToast('User Sub referral link copied!', 'success');
+                          }}
+                          className="px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shrink-0 shadow-sm min-h-[38px]"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 divide-x divide-slate-200 rounded-xl bg-white border border-slate-200 text-center">
+                        <div className="px-3 py-2 flex flex-col gap-0.5">
+                          <span className="text-[10px] font-semibold text-slate-500">Invited Signups</span>
+                          <span className="text-sm font-black text-violet-700 tabular-nums">{userSubInviteCount}</span>
+                        </div>
+                        <div className="px-3 py-2 flex flex-col gap-0.5">
+                          <span className="text-[10px] font-semibold text-slate-500">Invite Allowance</span>
+                          <span className="text-sm font-black text-emerald-700">Unlimited</span>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        {isCurrentUserViaMainTenant
+                          ? 'Joined via Main Tenant link: invite as many members as you want with no cap. Every referral appears in Main Admin Referrals.'
+                          : 'Share your User Sub referral link to invite members anytime. All referrals appear in Main Admin Referrals.'}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('profile')}
+                        className="min-h-[44px] py-3 px-3 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs transition-colors cursor-pointer"
+                      >
+                        Open Profile
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('menu')}
+                        className="min-h-[44px] py-3 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                      >
+                        Back to Menu
+                      </button>
+                    </div>
+                  </div>
+                );
+              })() : (
+                <div className="flex flex-col gap-4 py-2">
+                  <div className="p-4 rounded-3xl bg-gradient-to-r from-slate-900 via-violet-950 to-slate-900 text-white shadow-xl border border-violet-400/40 flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-violet-500/20 border border-violet-400/40 text-violet-300 flex items-center justify-center shrink-0">
+                      <ShieldCheck className="w-6 h-6" />
+                    </div>
+                    <div className="flex flex-col min-w-0">
+                      <h4 className="text-sm font-extrabold text-white">User Sub Verification</h4>
+                      <p className="text-[11px] text-slate-300 leading-snug">
+                        Upload or capture your ID document to submit User Sub for approval, start your 30-day timer, and unlock your User Sub Referral Link.
+                      </p>
+                    </div>
+                  </div>
+
+                  {!currentUser ? (
+                    <div className="p-5 rounded-2xl bg-blue-50 border border-blue-200 flex flex-col items-center text-center gap-3">
+                      <p className="text-xs font-semibold text-slate-700">
+                        Please sign in first so your User Sub ID submission is linked to your account.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('auth')}
+                        className="w-full min-h-[44px] py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                      >
+                        <LogIn className="w-4 h-4" />
+                        <span>Sign In to Verify User Sub</span>
+                      </button>
+                    </div>
+                  ) : userSubVerificationStatus === 'pending' ? (
+                    <div className="p-5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col items-center text-center gap-3">
+                      <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
+                        <Clock className="w-6 h-6 animate-pulse" />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <h4 className="text-sm font-extrabold text-amber-900">ID Documents Submitted</h4>
+                        <p className="text-xs text-amber-800 leading-relaxed">
+                          Your ID documents are waiting in Referrals for approval. Once approved, Tenant Sub hides and your 30-day User Sub countdown starts automatically.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setUserSubVerificationStatus('none')}
+                        className="min-h-[40px] px-4 py-2 rounded-xl bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        Update / Resubmit ID Photos
+                      </button>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSubmitUserSubVerification} className="flex flex-col gap-3">
+                      {isParentUserSubCapReached && (
+                        <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-800 font-semibold flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                          <span>
+                            This referral tenant has reached the maximum limit of {REFERRAL_TENANT_MAX_USER_SUBS} User Sub signups. You may choose Tenant Sub if slots remain, or sign up directly.
+                          </span>
+                        </div>
+                      )}
+
+                      {userSubVerificationStatus === 'rejected' && (
+                        <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-800 font-semibold flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                          <span>Your previous ID submission was rejected. Upload or capture clear ID documents and submit again.</span>
+                        </div>
+                      )}
+
+                      <IdDocumentCapture
+                        frontImage={userSubIdFrontImage}
+                        backImage={userSubIdBackImage}
+                        onFrontChange={setUserSubIdFrontImage}
+                        onBackChange={setUserSubIdBackImage}
+                        singleSided={userSubIdSingleSided}
+                        onSingleSidedChange={setUserSubIdSingleSided}
+                      />
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="tel"
+                          value={userSubVerifyPhone}
+                          onChange={(e) => setUserSubVerifyPhone(e.target.value)}
+                          placeholder="Phone number (optional)"
+                          className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200 focus:outline-violet-600"
+                        />
+                        <input
+                          type="text"
+                          value={userSubVerifyLocation}
+                          onChange={(e) => setUserSubVerifyLocation(e.target.value)}
+                          placeholder="City / Area (optional)"
+                          className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200 focus:outline-violet-600"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={!userSubIdFrontImage || (!userSubIdSingleSided && !userSubIdBackImage) || isSubmittingUserSubVerify || isParentUserSubCapReached}
+                        className="w-full min-h-[44px] py-3 rounded-2xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white font-extrabold text-xs shadow-md transition-colors cursor-pointer flex items-center justify-center gap-2"
+                      >
+                        {isSubmittingUserSubVerify ? (
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <>
+                            <FileCheck2 className="w-4 h-4" />
+                            <span>Submit ID for User Sub</span>
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal('menu')}
+                    className="w-full min-h-[40px] py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    Back to Main Menu
+                  </button>
+                </div>
+              )
             )}
 
 
             {activeModal === 'settings' && (
               <div className="flex flex-col gap-3.5 py-2">
+                {/* Sound Effects Toggle (Icon clicks & Notification messages) */}
+                <div className="flex items-center justify-between gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-700 min-w-0">
+                    {soundEnabled ? (
+                      <Volume2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
+                    )}
+                    <div className="flex flex-col min-w-0">
+                      <span className="font-bold text-slate-800">Sound Effects</span>
+                      <span className="text-[11px] text-slate-500 truncate">
+                        Icon clicks &amp; notification chimes
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={soundEnabled}
+                    onClick={() => {
+                      setSoundEnabled((prev) => {
+                        const next = !prev;
+                        soundEnabledRef.current = next;
+                        try {
+                          localStorage.setItem('timegig_sound_enabled', next ? '1' : '0');
+                        } catch {}
+                        if (next) {
+                          synthesizeFeatureClickTone();
+                        }
+                        showToast(next ? 'App sounds turned ON.' : 'App sounds turned OFF.', 'info');
+                        return next;
+                      });
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer shrink-0 ${
+                      soundEnabled
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                        : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                    }`}
+                  >
+                    {soundEnabled ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
                 {/* Currency Selector (User Country's Currency) */}
                 <div className="flex items-center justify-between gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
                   <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-700">
@@ -5067,13 +8353,24 @@ export default function App() {
             ) : (
               <button 
                 onClick={() => {
+                  if (!currentUser) {
+                    setSelectedMarketItem(null);
+                    setActiveModal('auth');
+                    return;
+                  }
+                  if (isReferralInactive) {
+                    showToast('Account Inactive: Only Tenant-approved referrals can message or apply. You can still browse.', 'error');
+                    return;
+                  }
                   showToast(`Message sent to ${selectedMarketItem.seller}!`, 'success');
                   setSelectedMarketItem(null);
                 }}
-                className="mt-2 w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-2"
+                className={`mt-2 w-full py-3 text-white font-semibold text-sm rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-2 ${
+                  isReferralInactive ? 'bg-amber-600 hover:bg-amber-700' : 'bg-blue-600 hover:bg-blue-700'
+                }`}
               >
-                <MessageCircle className="w-4 h-4" />
-                <span>Message Seller</span>
+                {isReferralInactive ? <Lock className="w-4 h-4" /> : <MessageCircle className="w-4 h-4" />}
+                <span>{isReferralInactive ? 'Inactive — Approval Needed' : 'Message Seller'}</span>
               </button>
             )}
           </div>
@@ -5264,10 +8561,12 @@ export default function App() {
               ) : selectedMarketGig.status === 'open' ? (
                 <button
                   onClick={() => handleApplyGig(selectedMarketGig)}
-                  className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-2"
+                  className={`w-full py-3 text-white font-semibold text-xs rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-2 ${
+                    isReferralInactive ? 'bg-amber-600 hover:bg-amber-700' : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
                 >
-                  <Briefcase className="w-4 h-4" />
-                  <span>Apply for Gig</span>
+                  {isReferralInactive ? <Lock className="w-4 h-4" /> : <Briefcase className="w-4 h-4" />}
+                  <span>{isReferralInactive ? 'Inactive — Tenant Approval Needed' : 'Apply for Gig'}</span>
                 </button>
               ) : selectedMarketGig.status === 'pending' ? (
                 <div className="text-center text-xs font-semibold text-amber-800 bg-amber-50 py-2.5 rounded-xl border border-amber-200">
@@ -5582,6 +8881,242 @@ export default function App() {
         </div>
       )}
 
+      {/* Professional Seeker Board Overlay on Map Click */}
+      {selectedMapSeeker && (() => {
+        const isMe = Boolean(currentUser && selectedMapSeeker.uid === currentUser.uid);
+        const avatarSrc = selectedMapSeeker.faceSelfie || selectedMapSeeker.photoURL;
+        const formattedRate = selectedMapSeeker.seekerRate
+          ? formatWithCurrency(selectedMapSeeker.seekerRate, userCurrency)
+          : 'Negotiable';
+
+        const handleBoardHireSubmit = async (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!currentUser) {
+            setSelectedMapSeeker(null);
+            setActiveModal('auth');
+            return;
+          }
+          if (isReferralInactive) {
+            showToast('Account Inactive: Only Main Admin-approved referrals can hire or apply. You can browse freely.', 'error');
+            return;
+          }
+          if (!seekerBoardHireMsg.trim()) return;
+          setIsSendingBoardHire(true);
+          try {
+            await updateDoc(doc(db, 'users', selectedMapSeeker.uid), {
+              hireRequest: {
+                fromUid: currentUser.uid,
+                fromName: currentUser.displayName || 'Employer',
+                fromPhoto: userFaceSelfie || currentUser.photoURL || '',
+                message: seekerBoardHireMsg.trim().slice(0, 500),
+                requestedAt: Date.now(),
+              },
+            });
+            const targetName = selectedMapSeeker.displayName;
+            setSeekerBoardHireMsg('');
+            setSelectedMapSeeker(null);
+            showToast(`Hire request sent to ${targetName}!`, 'success');
+          } catch (err) {
+            console.error('Error sending hire request from board:', err);
+            showToast('Failed to send hire request. Please try again.', 'error');
+          } finally {
+            setIsSendingBoardHire(false);
+          }
+        };
+
+        return (
+          <div
+            onClick={() => setSelectedMapSeeker(null)}
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] z-[1280] flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-150"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-[440px] bg-white rounded-t-3xl sm:rounded-3xl shadow-[0_24px_60px_rgba(15,23,42,0.35)] border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]"
+            >
+              {/* Executive Dark Header Band */}
+              <div className="bg-slate-900 text-white px-5 pt-3 pb-5 flex flex-col gap-4">
+                <div className="sm:hidden w-10 h-1 rounded-full bg-slate-600 mx-auto" />
+
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                    <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-300">
+                      {isMe ? 'Your Seeker Profile' : 'Available For Hire'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMapSeeker(null)}
+                    aria-label="Close Seeker Board"
+                    className="w-11 h-11 -mr-2 -my-2 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <div className="w-16 h-16 rounded-2xl bg-slate-800 ring-2 ring-cyan-400/70 overflow-hidden shrink-0 shadow-lg flex items-center justify-center">
+                    {avatarSrc ? (
+                      <img
+                        src={avatarSrc}
+                        alt={selectedMapSeeker.displayName}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-lg font-black text-cyan-300">
+                        {selectedMapSeeker.displayName.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-col min-w-0 flex-1 gap-0.5">
+                    <h3 className="text-lg font-extrabold tracking-tight text-white truncate">
+                      {selectedMapSeeker.displayName}
+                    </h3>
+                    <div className="flex items-center gap-1.5 text-xs text-slate-300 truncate">
+                      <span className="font-bold text-cyan-300 truncate">{selectedMapSeeker.seekerTrade}</span>
+                      <span className="text-slate-500">·</span>
+                      <span className="text-slate-300 shrink-0 tabular-nums">
+                        {formatDistanceAway(selectedMapSeeker.distKm)} away
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Hairline Tabular Metrics Strip */}
+              <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50 divide-x divide-slate-200 shrink-0">
+                <div className="px-4 py-3 flex flex-col gap-0.5">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Rate</span>
+                  <span className="text-sm font-extrabold text-slate-900 tabular-nums truncate">
+                    {formattedRate}
+                  </span>
+                </div>
+                <div className="px-4 py-3 flex flex-col gap-0.5">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Distance</span>
+                  <span className="text-sm font-extrabold text-slate-900 tabular-nums truncate">
+                    {formatDistanceAway(selectedMapSeeker.distKm)}
+                  </span>
+                </div>
+                <div className="px-4 py-3 flex flex-col gap-0.5">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Updated</span>
+                  <span className="text-sm font-extrabold text-slate-900 tabular-nums truncate">
+                    {formatTimeAgo(selectedMapSeeker.seekerUpdatedAt)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Scrollable Body Content */}
+              <div className="p-5 flex flex-col gap-4 overflow-y-auto bg-white">
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                    Service &amp; Experience
+                  </span>
+                  <p className="text-sm text-slate-700 leading-relaxed">
+                    {selectedMapSeeker.seekerBio || 'Verified local worker ready to start on short notice.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 py-2.5 border-y border-slate-100 text-xs text-slate-600">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span className="font-semibold text-slate-700 truncate">
+                      {selectedMapSeeker.seekerLocationName || 'Local Area'}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-400 shrink-0">Live GPS Pin</span>
+                </div>
+
+                {isMe ? (
+                  <div className="flex flex-col gap-3 pt-1">
+                    <p className="text-xs text-slate-500">
+                      Your glowing Seeker pin is visible on the map so nearby clients can hire you directly.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMapSeeker(null);
+                          setHideSeekerBoard(false);
+                          setShowSeekerEditor(true);
+                          setActiveModal('allSeekers');
+                        }}
+                        className="min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                        <span>Edit Profile</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMapSeeker(null);
+                          handleSaveSeekerStatus(false);
+                        }}
+                        className="min-h-[44px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                      >
+                        Pause Status
+                      </button>
+                    </div>
+                  </div>
+                ) : !currentUser ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMapSeeker(null);
+                      setActiveModal('auth');
+                    }}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>Sign In to Send Hire Request</span>
+                  </button>
+                ) : isReferralInactive ? (
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-900">
+                    <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-bold">Account Approval Pending</span>
+                      <span className="text-[11px] text-amber-800 leading-relaxed">
+                        You can view Seeker profiles freely, and hiring unlocks once Main Admin approves your referral.
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={handleBoardHireSubmit} className="flex flex-col gap-3">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                        Direct Hire Offer *
+                      </label>
+                      <textarea
+                        value={seekerBoardHireMsg}
+                        onChange={(e) => setSeekerBoardHireMsg(e.target.value)}
+                        placeholder={`Describe the ${selectedMapSeeker.seekerTrade} job, schedule, and location...`}
+                        rows={3}
+                        required
+                        className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-slate-900 resize-none text-slate-800"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isSendingBoardHire || !seekerBoardHireMsg.trim()}
+                      className="w-full min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                    >
+                      {isSendingBoardHire ? (
+                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      ) : (
+                        <>
+                          <Send className="w-4 h-4" />
+                          <span>Send Hire Request</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Hire Seeker Modal */}
       {hiringSeekerTarget && (
         <div
@@ -5715,6 +9250,243 @@ export default function App() {
           handleContinueAfterSelfie();
         }}
       />
+
+      {/* Post-Selfie Single Plan Selection & ID Verification Pop-up (Tenant Sub OR User Sub) */}
+      {showPlanSelectionModal && !showSplashScreen && !showSelfieModal && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs z-[1355] flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-150">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-[480px] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]"
+          >
+            {/* Dark Header */}
+            <div className="bg-slate-900 text-white px-5 pt-3 pb-4 flex flex-col gap-2.5 shrink-0">
+              <div className="sm:hidden w-10 h-1 rounded-full bg-slate-600 mx-auto" />
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                    {planChoiceStep === 'choose' ? 'Step 1 of 2 · Single Plan Selection' : 'Step 2 of 2 · ID Verification'}
+                  </span>
+                  <h3 className="text-lg font-extrabold tracking-tight text-white">
+                    {planChoiceStep === 'choose'
+                      ? 'Choose Your Plan'
+                      : planChoiceDraft === 'tenant_sub'
+                        ? 'Verify ID for Tenant Sub'
+                        : 'Verify ID for User Sub'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPlanSelectionModal(false);
+                    handleContinueAfterSelfie();
+                  }}
+                  aria-label="Close plan selection"
+                  className="w-11 h-11 -mr-2 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {planChoiceStep === 'choose'
+                  ? 'Select one plan below. Referrals can only choose one plan, followed by ID document submission for approval.'
+                  : 'Capture or upload your ID document depending on how your ID looks. Once approved, your 30-day countdown timer begins.'}
+              </p>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 overflow-y-auto flex flex-col gap-4 bg-white">
+              {planChoiceStep === 'choose' ? (
+                <>
+                  {(isParentTenantCapReached || isParentUserSubCapReached) && (
+                    <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        {isParentTenantCapReached && isParentUserSubCapReached
+                          ? `This referral tenant has reached both limits (${REFERRAL_TENANT_MAX_TENANTS} Tenants and ${REFERRAL_TENANT_MAX_USER_SUBS} User Subs).`
+                          : isParentTenantCapReached
+                            ? `This referral tenant has reached the ${REFERRAL_TENANT_MAX_TENANTS}/${REFERRAL_TENANT_MAX_TENANTS} Tenant Sub signup limit. You can still select User Sub.`
+                            : `This referral tenant has reached the ${REFERRAL_TENANT_MAX_USER_SUBS}/${REFERRAL_TENANT_MAX_USER_SUBS} User Sub signup limit. You can still select Tenant Sub.`}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      disabled={isParentTenantCapReached}
+                      onClick={() => {
+                        if (!isParentTenantCapReached) setPlanChoiceDraft('tenant_sub');
+                      }}
+                      className={`p-4 rounded-2xl border-2 text-left flex flex-col gap-2.5 transition-all ${
+                        isParentTenantCapReached
+                          ? 'border-slate-200 bg-slate-100 opacity-60 cursor-not-allowed'
+                          : planChoiceDraft === 'tenant_sub'
+                            ? 'border-teal-600 bg-teal-50/70 shadow-sm cursor-pointer'
+                            : 'border-slate-200 bg-white hover:border-teal-300 cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="w-11 h-11 rounded-xl bg-teal-600 text-white flex items-center justify-center shrink-0">
+                          <Home className="w-6 h-6" />
+                        </div>
+                        {planChoiceDraft === 'tenant_sub' && !isParentTenantCapReached && (
+                          <CheckCircle2 className="w-5 h-5 text-teal-600 shrink-0" />
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <span className="text-sm font-extrabold text-slate-900">
+                          {isParentTenantCapReached ? `Tenant Sub (${REFERRAL_TENANT_MAX_TENANTS}/${REFERRAL_TENANT_MAX_TENANTS} Full)` : 'Tenant Sub'}
+                        </span>
+                        <span className="text-xs text-slate-600 leading-relaxed">
+                          Manage a Tenant Dashboard, network referrals, and sub-profits. Hides User Sub &amp; includes a 30-day countdown timer after approval.
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isParentUserSubCapReached}
+                      onClick={() => {
+                        if (!isParentUserSubCapReached) setPlanChoiceDraft('user_sub');
+                      }}
+                      className={`p-4 rounded-2xl border-2 text-left flex flex-col gap-2.5 transition-all ${
+                        isParentUserSubCapReached
+                          ? 'border-slate-200 bg-slate-100 opacity-60 cursor-not-allowed'
+                          : planChoiceDraft === 'user_sub'
+                            ? 'border-violet-600 bg-violet-50/70 shadow-sm cursor-pointer'
+                            : 'border-slate-200 bg-white hover:border-violet-300 cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="w-11 h-11 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
+                          <ShieldCheck className="w-6 h-6" />
+                        </div>
+                        {planChoiceDraft === 'user_sub' && !isParentUserSubCapReached && (
+                          <CheckCircle2 className="w-5 h-5 text-violet-600 shrink-0" />
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <span className="text-sm font-extrabold text-slate-900">
+                          {isParentUserSubCapReached ? `User Sub (${REFERRAL_TENANT_MAX_USER_SUBS}/${REFERRAL_TENANT_MAX_USER_SUBS} Full)` : 'User Sub'}
+                        </span>
+                        <span className="text-xs text-slate-600 leading-relaxed">
+                          Full member access to gigs, seekers, and marketplace. Hides Tenant Sub &amp; includes a 30-day countdown timer after approval.
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={
+                      !planChoiceDraft ||
+                      (planChoiceDraft === 'tenant_sub' && isParentTenantCapReached) ||
+                      (planChoiceDraft === 'user_sub' && isParentUserSubCapReached)
+                    }
+                    onClick={() => {
+                      if (planChoiceDraft) setPlanChoiceStep('upload_id');
+                    }}
+                    className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    {planChoiceDraft
+                      ? `Continue with ${planChoiceDraft === 'tenant_sub' ? 'Tenant Sub' : 'User Sub'}`
+                      : 'Select One Plan to Continue'}
+                  </button>
+                </>
+              ) : (
+                <form onSubmit={handleSubmitPlanModalVerification} className="flex flex-col gap-3.5">
+                  <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                      {planChoiceDraft === 'tenant_sub' ? (
+                        <Home className="w-4 h-4 text-teal-600" />
+                      ) : (
+                        <ShieldCheck className="w-4 h-4 text-violet-600" />
+                      )}
+                      <span>
+                        Selected: {planChoiceDraft === 'tenant_sub' ? 'Tenant Sub' : 'User Sub'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPlanChoiceStep('choose')}
+                      className="text-xs font-bold text-blue-600 hover:text-blue-700 cursor-pointer"
+                    >
+                      Change Plan
+                    </button>
+                  </div>
+
+                  <IdDocumentCapture
+                    frontImage={planIdFrontImage}
+                    backImage={planIdBackImage}
+                    onFrontChange={setPlanIdFrontImage}
+                    onBackChange={setPlanIdBackImage}
+                    singleSided={planIdSingleSided}
+                    onSingleSidedChange={setPlanIdSingleSided}
+                  />
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="tel"
+                      value={planVerifyPhone}
+                      onChange={(e) => setPlanVerifyPhone(e.target.value)}
+                      placeholder="Phone number (optional)"
+                      className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200 focus:outline-slate-900"
+                    />
+                    <input
+                      type="text"
+                      value={planVerifyLocation}
+                      onChange={(e) => setPlanVerifyLocation(e.target.value)}
+                      placeholder="City / Area (optional)"
+                      className="px-3 py-2 text-xs bg-white rounded-xl border border-slate-200 focus:outline-slate-900"
+                    />
+                  </div>
+
+                  {!currentUser && (
+                    <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-semibold">
+                      Sign in with Google is required to submit your ID documents for approval.
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setPlanChoiceStep('choose')}
+                      className="min-h-[44px] py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                    >
+                      Back
+                    </button>
+                    {!currentUser ? (
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('auth')}
+                        className="min-h-[44px] py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <LogIn className="w-4 h-4" />
+                        <span>Sign In to Submit</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={!planIdFrontImage || (!planIdSingleSided && !planIdBackImage) || isSubmittingPlanVerify}
+                        className="min-h-[44px] py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        {isSubmittingPlanVerify ? (
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <>
+                            <FileCheck2 className="w-4 h-4" />
+                            <span>Submit ID Documents</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Welcome Back Modal for Registered Users */}
       {!showSplashScreen && !showSelfieModal && !showAppGuide && welcomeBackBanner && (
@@ -5862,19 +9634,29 @@ export default function App() {
             actionTarget: 'marketplace',
           },
           {
-            title: 'Tenant',
+            title: 'Tenant (ID Locked)',
             subtitle: 'Main Menu Icon 6',
-            description: 'Tap Tenant to view your Tenant Dashboard, track Tenant & User Sub Profit balances, and copy your Tenant Referral Network Link.',
-            badge: 'Tenant Portal',
+            description: 'Tenant is locked until you capture or upload Front & Back ID documents and submit them for Tenant approval in Referrals.',
+            badge: 'ID Verification',
             gradient: 'from-teal-400 via-teal-600 to-cyan-800',
             icon: <Home className="w-8 h-8 text-white" />,
             actionLabel: 'Open Tenant',
             actionTarget: 'tenant',
           },
           {
-            title: 'Referrals',
+            title: 'User Sub',
             subtitle: 'Main Menu Icon 7',
-            description: 'Tap Referrals to search referral members, inspect their face selfies and profile details, approve or reject applications, and freeze or unfreeze accounts.',
+            description: 'Choose User Sub to hide the Tenant feature and open your Profile with a live 30-day countdown timer.',
+            badge: '30-Day Profile Mode',
+            gradient: 'from-violet-400 via-purple-600 to-fuchsia-700',
+            icon: <ShieldCheck className="w-8 h-8 text-white" />,
+            actionLabel: 'Open Profile',
+            actionTarget: 'profile',
+          },
+          {
+            title: 'Referrals',
+            subtitle: 'Main Menu Icon 8',
+            description: 'Tap Referrals to search applicants, click to inspect submitted Front & Back ID documents in full screen, and approve or reject them.',
             badge: 'Manage Referrals',
             gradient: 'from-purple-400 via-purple-600 to-indigo-800',
             icon: <UserPlus className="w-8 h-8 text-white" />,
@@ -6011,6 +9793,8 @@ export default function App() {
           </div>
         );
       })()}
+
+
 
       {/* In-App Toast Notification Banner */}
       {!showSplashScreen && toastMessage && (
