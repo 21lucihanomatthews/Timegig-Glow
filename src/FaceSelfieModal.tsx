@@ -183,7 +183,7 @@ export const FaceSelfieModal: React.FC<FaceSelfieModalProps> = ({
           onClose();
         }
       }}
-      className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[1350] flex items-center justify-center p-4 animate-in fade-in duration-200"
     >
       <div
         onClick={(e) => e.stopPropagation()}

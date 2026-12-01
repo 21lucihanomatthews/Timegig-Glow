@@ -2511,13 +2511,13 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden font-sans">
+    <div className="fixed inset-0 w-full h-dvh overflow-hidden font-sans">
       {/* Map Container */}
-      <div ref={mapRef} className="w-full h-full z-0" />
+      <div ref={mapRef} className="w-full h-full z-0 isolate" />
 
       {/* 5-Second TimeGiG Splash Screen with Blurred Map Background Wallpaper */}
       {showSplashScreen && (
-        <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden select-none animate-in fade-in duration-300">
+        <div className="fixed inset-0 z-[1400] flex flex-col items-center justify-center overflow-hidden select-none animate-in fade-in duration-300">
           {/* Blurred Map Background Wallpaper Layer */}
           <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-2xl z-0" />
 
@@ -2562,7 +2562,7 @@ export default function App() {
 
       {/* Top Search Bar & Suggestions (Hidden while actively navigating so road HUD takes full focus) */}
       {!showSplashScreen && (!activeGig || activeGig.status !== 'active') && (
-        <div className="absolute top-4 left-4 right-4 md:left-1/2 md:-translate-x-1/2 md:w-[420px] z-20">
+        <div className="fixed top-4 left-4 right-4 md:left-1/2 md:-translate-x-1/2 md:w-[420px] z-[1100]">
           <div className="relative">
             <div className="relative flex items-center shadow-xl rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/80 overflow-hidden">
               <div className="pl-4 text-slate-400">
@@ -2590,7 +2590,7 @@ export default function App() {
 
             {/* Suggestions Dropdown */}
             {showSuggestions && suggestions.length > 0 && (
-              <div className="absolute top-full mt-2 left-0 right-0 bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border border-slate-200/80 overflow-hidden z-30 max-h-64 overflow-y-auto">
+              <div className="absolute top-full mt-2 left-0 right-0 bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border border-slate-200/80 overflow-hidden z-[1110] max-h-64 overflow-y-auto">
                 {suggestions.map((item) => (
                   <button
                     key={item.place_id}
@@ -2609,7 +2609,7 @@ export default function App() {
 
       {/* Loading Overlay */}
       {!showSplashScreen && locationState.loading && (
-        <div className="absolute inset-0 bg-white/80 backdrop-blur-xs z-20 flex flex-col items-center justify-center gap-3">
+        <div className="fixed inset-0 bg-white/80 backdrop-blur-xs z-[1050] flex flex-col items-center justify-center gap-3 pointer-events-none">
           <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
           <p className="text-sm font-medium text-slate-700">Locating position...</p>
         </div>
@@ -2617,7 +2617,7 @@ export default function App() {
 
       {/* Applying Loader Overlay */}
       {applyingGigId && (
-        <div className="absolute inset-0 bg-black/50 backdrop-blur-xs z-50 flex flex-col items-center justify-center gap-4">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[1300] flex flex-col items-center justify-center gap-4">
           <div className="w-16 h-16 border-4 border-white border-t-transparent rounded-full animate-spin" />
           <div className="bg-white px-6 py-3 rounded-2xl shadow-2xl text-center">
             <h4 className="text-sm font-bold text-slate-800">Sending Application...</h4>
@@ -2631,7 +2631,7 @@ export default function App() {
         const waitingGig = gigs.find(g => g.id === pendingAppliedGigId);
         if (!waitingGig) return null;
         return (
-          <div className="absolute top-20 left-4 right-4 md:left-1/2 md:-translate-x-1/2 md:w-[440px] z-25 bg-amber-950/95 backdrop-blur-md text-white px-4 py-3 rounded-2xl shadow-2xl border border-amber-500/60 flex items-center justify-between gap-3 animate-in fade-in slide-in-from-top-3 duration-200">
+          <div className="fixed top-20 left-4 right-4 md:left-1/2 md:-translate-x-1/2 md:w-[440px] z-[1120] bg-amber-950/95 backdrop-blur-md text-white px-4 py-3 rounded-2xl shadow-2xl border border-amber-500/60 flex items-center justify-between gap-3 animate-in fade-in slide-in-from-top-3 duration-200">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-full bg-amber-500/20 border border-amber-400 flex items-center justify-center shrink-0">
                 <Clock className="w-4 h-4 text-amber-300 animate-spin" />
@@ -2653,7 +2653,7 @@ export default function App() {
 
       {/* Active Gig Navigation & Road Directions HUD */}
       {activeGig && activeGig.status === 'active' && (
-        <div className="absolute top-4 left-4 right-4 md:left-1/2 md:-translate-x-1/2 md:w-[480px] z-30 flex flex-col gap-2 animate-in fade-in slide-in-from-top-4 duration-300">
+        <div className="fixed top-4 left-4 right-4 md:left-1/2 md:-translate-x-1/2 md:w-[480px] z-[1130] flex flex-col gap-2 animate-in fade-in slide-in-from-top-4 duration-300">
           <div className="bg-slate-900/95 backdrop-blur-md text-white p-4 rounded-3xl shadow-2xl border border-slate-700 flex flex-col gap-3">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -2770,14 +2770,14 @@ export default function App() {
 
       {/* Error Badge */}
       {locationState.error && (
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 bg-red-50 border border-red-200 text-red-800 px-3 py-1.5 rounded-lg shadow-md text-xs">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[1130] bg-red-50 border border-red-200 text-red-800 px-3 py-1.5 rounded-lg shadow-md text-xs">
           {locationState.error}
         </div>
       )}
 
       {/* Bottom Floating Bubbles for My Location & Zoom */}
       {!showSplashScreen && (
-        <div className="absolute bottom-28 right-6 z-10 flex flex-col gap-3">
+        <div className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-4 sm:right-6 z-[1100] flex flex-col gap-3">
           {/* Recenter / My Location Bubble */}
           <button
             onClick={handleRecenter}
@@ -2820,10 +2820,12 @@ export default function App() {
 
       {/* Bottom Menu Bar with Only Menu Icon */}
       {!showSplashScreen && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20">
-          <button 
+        <div className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[1150]">
+          <button
+            type="button"
             onClick={() => setActiveModal('menu')}
-            className="w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-2xl flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+            aria-label="Open Menu"
+            className="w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-2xl ring-2 ring-white/80 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
             title="Menu"
           >
             <Menu className="w-7 h-7" />
@@ -2850,7 +2852,7 @@ export default function App() {
         });
 
         return (
-          <div className="absolute inset-0 bg-slate-50 z-40 flex flex-col overflow-y-auto animate-in fade-in duration-200">
+          <div className="fixed inset-0 bg-slate-50 z-[1200] flex flex-col overflow-y-auto animate-in fade-in duration-200">
             <FloatingToolsWallpaper seedKey="allPosts" count={28} fixed />
             {/* Sticky Top Bar with Search Bar at the Very Top */}
             <div className="sticky top-0 bg-white/90 backdrop-blur-md px-4 sm:px-6 py-3.5 border-b border-slate-100 flex flex-col gap-3 z-10 shadow-xs shrink-0">
@@ -3057,7 +3059,7 @@ export default function App() {
           });
 
         return (
-          <div className="absolute inset-0 bg-slate-50 z-40 flex flex-col overflow-y-auto animate-in fade-in duration-200">
+          <div className="fixed inset-0 bg-slate-50 z-[1200] flex flex-col overflow-y-auto animate-in fade-in duration-200">
             <FloatingToolsWallpaper seedKey="allSeekers" count={28} fixed />
             {/* Sticky Top Bar with Search Bar at the Very Top */}
             <div className="sticky top-0 bg-white/90 backdrop-blur-md px-4 sm:px-6 py-3.5 border-b border-slate-100 flex flex-col gap-3 z-10 shadow-xs shrink-0">
@@ -3562,7 +3564,7 @@ export default function App() {
         });
 
         return (
-          <div className="absolute inset-0 bg-slate-50 z-40 flex flex-col overflow-y-auto animate-in fade-in duration-200">
+          <div className="fixed inset-0 bg-slate-50 z-[1200] flex flex-col overflow-y-auto animate-in fade-in duration-200">
             <FloatingToolsWallpaper seedKey="marketplace" count={28} fixed />
             {/* Sticky Top Bar with Search Bar at the Very Top */}
             <div className="sticky top-0 bg-white/90 backdrop-blur-md px-4 sm:px-6 py-3.5 border-b border-slate-100 flex flex-col gap-3 z-10 shadow-xs shrink-0">
@@ -3723,7 +3725,7 @@ export default function App() {
         const profileName = currentUser?.displayName || 'Explorer Profile';
 
         return (
-          <div className="fixed inset-0 bg-slate-50 z-40 flex flex-col overflow-y-auto animate-in fade-in duration-200">
+          <div className="fixed inset-0 bg-slate-50 z-[1200] flex flex-col overflow-y-auto animate-in fade-in duration-200">
             <FloatingToolsWallpaper seedKey="profile" count={28} fixed />
             {/* Sticky Header */}
             <div className="sticky top-0 bg-white/90 backdrop-blur-md px-6 py-4 border-b border-slate-100 flex items-center justify-between z-10 shadow-xs shrink-0">
@@ -3930,7 +3932,7 @@ export default function App() {
         });
 
         return (
-          <div className="absolute inset-0 bg-slate-50 z-40 flex flex-col overflow-y-auto animate-in fade-in duration-200">
+          <div className="fixed inset-0 bg-slate-50 z-[1200] flex flex-col overflow-y-auto animate-in fade-in duration-200">
             <FloatingToolsWallpaper seedKey="referrals" count={28} fixed />
             {/* Sticky Top Bar with Search Bar at the Very Top */}
             <div className="sticky top-0 bg-white/90 backdrop-blur-md px-4 sm:px-6 py-3.5 border-b border-slate-100 flex flex-col gap-3 z-10 shadow-xs shrink-0">
@@ -4091,7 +4093,7 @@ export default function App() {
             {selectedReferralDetail && (
               <div 
                 onClick={() => setSelectedReferralDetail(null)}
-                className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+                className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[1300] flex items-center justify-center p-4"
               >
                 <div 
                   onClick={(e) => e.stopPropagation()}
@@ -4188,7 +4190,7 @@ export default function App() {
       {activeModal !== 'none' && activeModal !== 'allPosts' && activeModal !== 'allSeekers' && activeModal !== 'marketplace' && activeModal !== 'profile' && activeModal !== 'referrals' && (
         <div
           onClick={() => setActiveModal('none')}
-          className="fixed inset-0 bg-black/45 backdrop-blur-xs z-30 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/45 backdrop-blur-xs z-[1250] flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -5017,7 +5019,7 @@ export default function App() {
       {selectedMarketItem && (
         <div
           onClick={() => setSelectedMarketItem(null)}
-          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[1300] flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -5086,7 +5088,7 @@ export default function App() {
         return (
         <div
           onClick={() => setSelectedMarketGig(null)}
-          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[1300] flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -5303,7 +5305,7 @@ export default function App() {
       {cancellingGigTarget && (
         <div
           onClick={() => setCancellingGigTarget(null)}
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[1300] flex items-center justify-center p-4 animate-in fade-in duration-200"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -5410,7 +5412,7 @@ export default function App() {
 
       {/* Received Cancellation Notice Modal */}
       {receivedCancellationNotice && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[1300] flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="w-full md:w-[440px] bg-white rounded-3xl shadow-2xl p-6 border border-slate-100 flex flex-col gap-4 text-center items-center">
             <div className="w-14 h-14 rounded-full bg-red-100 text-red-600 flex items-center justify-center">
               <Ban className="w-7 h-7" />
@@ -5456,7 +5458,7 @@ export default function App() {
             }
             setPendingApplicantModalGig(null);
           }}
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in zoom-in-95 duration-200"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[1300] flex items-center justify-center p-4 animate-in fade-in zoom-in-95 duration-200"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -5542,7 +5544,7 @@ export default function App() {
 
       {/* Delete Gig Post Confirmation Modal */}
       {deletingGigTarget && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-150">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[1300] flex items-center justify-center p-4 animate-in fade-in duration-150">
           <div className="w-full max-w-sm bg-white rounded-3xl shadow-2xl p-6 border border-slate-100 flex flex-col gap-4 text-center items-center">
             <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center">
               <AlertTriangle className="w-6 h-6" />
@@ -5584,7 +5586,7 @@ export default function App() {
       {hiringSeekerTarget && (
         <div
           onClick={() => setHiringSeekerTarget(null)}
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-150"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[1300] flex items-center justify-center p-4 animate-in fade-in duration-150"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -5671,7 +5673,7 @@ export default function App() {
 
       {/* Incoming Hire Request Notice Modal */}
       {receivedHireNotice && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[1300] flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 border-2 border-cyan-400 flex flex-col gap-4 text-center items-center">
             <div className="w-14 h-14 rounded-full bg-cyan-100 text-cyan-700 flex items-center justify-center shadow-[0_0_18px_rgba(34,211,238,0.5)]">
               <Bell className="w-7 h-7 animate-bounce" />
@@ -5718,7 +5720,7 @@ export default function App() {
       {!showSplashScreen && !showSelfieModal && !showAppGuide && welcomeBackBanner && (
         <div
           onClick={() => setWelcomeBackBanner(null)}
-          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[1360] flex items-center justify-center p-4 animate-in fade-in duration-200"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -5905,7 +5907,7 @@ export default function App() {
         const isLastStep = guideStep >= iconGuideSteps.length - 1;
 
         return (
-          <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[60] flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[1380] flex items-center justify-center p-4 animate-in fade-in duration-200">
             <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-100 p-6 flex flex-col gap-4 animate-in zoom-in-95 duration-200">
               {/* Top Step Counter & Skip */}
               <div className="flex items-center justify-between gap-2">
@@ -6012,7 +6014,7 @@ export default function App() {
 
       {/* In-App Toast Notification Banner */}
       {!showSplashScreen && toastMessage && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl shadow-2xl border text-xs font-semibold flex items-center gap-2 max-w-[90vw] animate-in fade-in slide-in-from-bottom-4 duration-200 bg-slate-900 text-white border-slate-700">
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[1500] px-4 py-2.5 rounded-2xl shadow-2xl border text-xs font-semibold flex items-center gap-2 max-w-[90vw] animate-in fade-in slide-in-from-bottom-4 duration-200 bg-slate-900 text-white border-slate-700">
           {toastMessage.type === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
           {toastMessage.type === 'error' && <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />}
           {toastMessage.type === 'info' && <Bell className="w-4 h-4 text-amber-400 shrink-0" />}
