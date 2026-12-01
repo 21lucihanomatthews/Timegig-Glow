@@ -1277,7 +1277,25 @@ export default function App() {
 
   // Initialize Auth Listener & sync user profile, welcome back / new registration guide, & face selfie
   useEffect(() => {
-    getRedirectResult(auth).catch(() => {});
+    let isRedirectMounted = true;
+    getRedirectResult(auth)
+      .then((cred) => {
+        if (!isRedirectMounted) return;
+        if (cred?.user) {
+          setAuthError(null);
+          setActiveModal('none');
+          showToast('Signed in with Google successfully!', 'success');
+        }
+      })
+      .catch((err: any) => {
+        if (!isRedirectMounted) return;
+        console.error('Firebase Google redirect error:', err);
+        const code = err?.code ? `[${err.code}] ` : '';
+        const msg = `${code}${err?.message || 'Authentication redirect failed.'}`;
+        setAuthError(msg);
+        showToast(msg, 'error');
+      });
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
       if (user) {
@@ -3694,6 +3712,8 @@ export default function App() {
     welcomedSessionUidRef.current = null;
     try {
       const provider = new GoogleAuthProvider();
+      provider.addScope('email');
+      provider.addScope('profile');
       provider.setCustomParameters({
         prompt: 'select_account',
         ...(manualEmailInput.trim() ? { login_hint: manualEmailInput.trim() } : {}),
@@ -3702,12 +3722,20 @@ export default function App() {
       try {
         await signInWithPopup(auth, provider);
       } catch (firstErr: any) {
-        if (firstErr?.code === 'auth/unauthorized-domain') {
+        // Fall back to signInWithRedirect when popup is blocked, unsupported in environment, or interrupted
+        const fallbackCodes = [
+          'auth/popup-blocked',
+          'auth/operation-not-supported-in-this-environment',
+          'auth/cancelled-popup-request',
+          'auth/popup-closed-by-user',
+        ];
+        if (fallbackCodes.includes(firstErr?.code)) {
+          console.warn(`signInWithPopup not completed (${firstErr?.code}), attempting signInWithRedirect fallback...`);
           try {
             await signInWithRedirect(auth, provider);
             return;
-          } catch (redirectErr) {
-            throw firstErr;
+          } catch (redirectErr: any) {
+            throw redirectErr;
           }
         }
         if (firstErr?.code === 'auth/network-request-failed' && !auth.currentUser) {
@@ -3727,26 +3755,43 @@ export default function App() {
         return;
       }
 
-      const code = err?.code || '';
-      let friendlyMsg = 'Unable to sign in with Google. Please try again.';
-      const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
-      if (code === 'auth/unauthorized-domain') {
-        friendlyMsg = `Domain Authorization Notice: The current domain "${currentHost}" is not authorized in Firebase Auth settings. Please add "${currentHost}" in your Firebase Console under Authentication -> Settings -> Authorized domains, or try Sign In with Redirect.`;
-      } else if (code === 'auth/network-request-failed') {
-        friendlyMsg =
-          'Network error reaching Google Auth. Check your internet connection or allow third-party requests/popups (disable ad-blocker or Brave Shields for this preview) and try again.';
-      } else if (code === 'auth/popup-blocked') {
-        friendlyMsg = 'Sign-in popup was blocked by your browser. Please allow popups for this site and retry.';
-      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        friendlyMsg = 'Sign-in popup was closed before completing. Click below to try again.';
-      } else if (err?.message) {
-        friendlyMsg = err.message;
-      }
+      // Display the actual Firebase error code and message
+      const errorCode = err?.code ? `[${err.code}] ` : '';
+      const rawMessage = err?.message || 'Unable to sign in with Google. Please try again.';
+      const formattedError = `${errorCode}${rawMessage}`;
 
-      console.warn('Google Sign In notice:', code || err?.message);
-      setAuthError(friendlyMsg);
-      showToast(friendlyMsg, 'error');
+      console.error('Firebase Google Sign-In error:', err);
+      setAuthError(formattedError);
+      showToast(formattedError, 'error');
     } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleGoogleSignInWithRedirect = async () => {
+    if (!termsAccepted) {
+      setTermsAccepted(true);
+    }
+    if (isSigningIn) return;
+    setAuthError(null);
+    setIsSigningIn(true);
+    welcomedSessionUidRef.current = null;
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.addScope('email');
+      provider.addScope('profile');
+      provider.setCustomParameters({
+        prompt: 'select_account',
+        ...(manualEmailInput.trim() ? { login_hint: manualEmailInput.trim() } : {}),
+      });
+      await signInWithRedirect(auth, provider);
+    } catch (err: any) {
+      const errorCode = err?.code ? `[${err.code}] ` : '';
+      const rawMessage = err?.message || 'Unable to sign in with Google redirect. Please try again.';
+      const formattedError = `${errorCode}${rawMessage}`;
+      console.error('Firebase Google Sign-In redirect error:', err);
+      setAuthError(formattedError);
+      showToast(formattedError, 'error');
       setIsSigningIn(false);
     }
   };
@@ -3778,7 +3823,8 @@ export default function App() {
       setManualPasswordInput('');
       setManualNameInput('');
     } catch (err: any) {
-      const msg = err?.message || 'Authentication failed. Please check your details.';
+      const errorCode = err?.code ? `[${err.code}] ` : '';
+      const msg = `${errorCode}${err?.message || 'Authentication failed. Please check your details.'}`;
       setAuthError(msg);
       showToast(msg, 'error');
     } finally {
@@ -8401,6 +8447,15 @@ export default function App() {
                         <span>Continue with Google (Any Email Account)</span>
                       </>
                     )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignInWithRedirect}
+                    disabled={isSigningIn}
+                    className="w-full text-center text-[11px] text-slate-500 hover:text-blue-600 transition-colors cursor-pointer py-1"
+                  >
+                    Having popup issues? <span className="underline">Sign in with Redirect</span>
                   </button>
                 </form>
               </div>
